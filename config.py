@@ -34,6 +34,11 @@ BRIEF_HOUR = int(os.getenv("BRIEF_HOUR", "8"))   # daily market briefing: first 
 # --- News (optional: Claude rates headlines; without a key, keyword rules do) ---
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
+# Conversation (chat.py): the model that reads her tools and answers free-text messages. It costs more per
+# message than the small jobs above, so it has its own model, effort and a daily ceiling on tokens.
+CHAT_MODEL = os.getenv("CHAT_MODEL", "claude-opus-5-5")
+CHAT_EFFORT = os.getenv("CHAT_EFFORT", "medium")                     # low | medium | high
+CHAT_DAILY_TOKENS = int(os.getenv("CHAT_DAILY_TOKENS", "500000"))    # input + output; past it she uses keyword replies until tomorrow
 NEWS_OVERLAY = os.getenv("NEWS_OVERLAY", "1") == "1"
 
 # --- Strategy -------------------------------------------------------------

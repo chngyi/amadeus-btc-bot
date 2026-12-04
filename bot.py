@@ -17,6 +17,7 @@ from telegram import Update
 from telegram.ext import (Application, CommandHandler, ContextTypes, MessageHandler,
                           filters)
 
+import chat
 import explain
 import flow
 import hyperliquid as hl
@@ -165,6 +166,8 @@ async def guard(update: Update) -> bool:
 HELP = (f"I'm {BOT_NAME}. I tell you how much BTC is likely to move in the next {HORIZON_H} hours, "
         "where to put stops, and why it moved.\n\n"
         "Just ask: \"long or short?\" or \"how volatile is it?\"  (or /signal)\n"
+        "With a Claude API key you can simply talk to me: I look up what a question needs and answer in my own words, "
+        "and I remember the last few messages. /chat on|off|reset\n"
         "/stats - how my paper-traded calls and volatility forecasts have done\n"
         "/open - paper trades still running\n"
         f"/wallet - how much of my paper ${START_EQUITY:,.0f} is left (I go all-in at {FIXED_LEVERAGE:g}x); "
@@ -320,6 +323,7 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     lines.append(f"Vol forecasts: {c['vol_logged']} logged, {c['vol_checked']} checked{vol_last}.")
     lines.append(f"Alerts: {pl.get_kv('alerts', 'on').upper()} · Breaking news: {pl.get_kv('breaking', 'on').upper()}")
     lines.append("News scorer: " + _news_scorer_status(now))
+    lines.append(chat.status_line(now) + ".")
     feed_ok, feed_txt = whales.feed_text(now)
     lines.append("Liquidation feed: " + ("" if feed_ok else "⚠ ") + feed_txt)
     t = hl.top_refreshed()
@@ -379,6 +383,9 @@ def alerts_text() -> str:
     lines.append("Turn them on/off: /alerts on|off (volatility + US data), /breaking on|off (news). "
                  "Ask \"long or short?\" any time for my current read.")
     return "\n".join(lines)
+
+
+chat.alerts_text_fn = alerts_text   # the conversation's get_alert_settings tool reads the same text
 
 
 async def cmd_alerts(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -455,14 +462,67 @@ async def cmd_retrain(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"Retrain failed: {e}")
 
 
+async def _keep_typing(ctx, chat_id: int, done: asyncio.Event) -> None:
+    """Telegram's "typing..." lasts about 5 seconds, so it's renewed until the answer is ready."""
+    while True:
+        try:
+            await ctx.bot.send_chat_action(chat_id=chat_id, action="typing")
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(done.wait(), 4)
+            return
+        except asyncio.TimeoutError:
+            pass
+
+
+async def _chat_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
+    """Claude answers as Amadeus (chat.py). False = it couldn't, and the caller uses keyword routing."""
+    done = asyncio.Event()
+    typing = asyncio.create_task(_keep_typing(ctx, update.effective_chat.id, done))
+    await asyncio.sleep(0)   # let the first "typing..." go out before the wait starts
+    try:
+        out = await asyncio.to_thread(chat.answer, text)
+    except chat.ChatUnavailable as e:
+        log.warning("chat unavailable, using keywords: %s", e)
+        return False
+    except Exception:
+        log.exception("chat failed, using keywords")
+        return False
+    finally:
+        done.set()
+        await typing
+    await update.message.reply_text(out["text"][:4096], disable_web_page_preview=True)
+    return True
+
+
+async def cmd_chat(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await guard(update):
+        return
+    arg = ctx.args[0].lower() if ctx.args else ""
+    if arg in ("on", "off"):
+        pl.set_kv("chat", arg)
+    elif arg in ("reset", "forget", "new"):
+        chat.reset()
+        await update.effective_message.reply_text("Forgotten: the next message starts a fresh conversation.")
+        return
+    await update.effective_message.reply_text(
+        chat.status_line() + ".\n/chat on|off switches between Claude answering in conversation and plain keyword replies; "
+        "/chat reset makes me forget the conversation so far. Commands work the same either way.")
+
+
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await guard(update):
         return
     text = update.message.text or ""
+    # Two things stay on keywords even with chat on: /status must answer when the network is down,
+    # and the heatmap is a picture.
     if STATUS_PATTERN.search(text):
         await cmd_status(update, ctx)
     elif MAP_PATTERN.search(text):
         await cmd_heatmap(update, ctx)
+    elif not chat.why_off() and await _chat_reply(update, ctx, text):
+        pass
     elif HL_PATTERN.search(text) and not re.search(r"\b(long or short|should i)\b", text, re.I):
         await cmd_hl(update, ctx)
     elif WALLET_PATTERN.search(text):
@@ -970,6 +1030,7 @@ def main():
     app.add_handler(CommandHandler(["wallet", "balance"], cmd_wallet))
     app.add_handler(CommandHandler(["status", "ping"], cmd_status))
     app.add_handler(CommandHandler("alerts", cmd_alerts))
+    app.add_handler(CommandHandler("chat", cmd_chat))
     app.add_handler(CommandHandler("model", cmd_model))
     app.add_handler(CommandHandler("news", cmd_news))
     app.add_handler(CommandHandler("why", cmd_why))
