@@ -68,6 +68,9 @@ def _now() -> datetime:
 # --------------------------------------------------------------------------
 # Keyword scorer:  (pattern, impact 1-3, direction -1/+1, category)
 # --------------------------------------------------------------------------
+_MATH = r"(?:quantum|cryptograph\w*|encryption)"
+_THREAT = r"(?:fears?|risks?|threat\w*|warn\w*|alerts?|urges?|crack\w*|breaks?|broken|vulnerab\w*|concerns?|attack\w*)"
+_SECURITY = rf"\b{_MATH}\b.*\b{_THREAT}\b|\b{_THREAT}\b.*\b{_MATH}\b"
 RULES = [
     (r"\b(declares? war|war (breaks out|erupts)|(military|full[- ]scale|ground) invasion|invasion of|invades?|full[- ]scale attack)\b", 3, -1, "war"),
     (r"\b(airstrikes?|missiles?|drone strikes?|military strikes?|bombing|shelling|troops)\b", 2, -1, "war"),
@@ -85,6 +88,11 @@ RULES = [
     (r"\b(recession|bank (run|failure|collapse)|debt default|credit crunch)\b", 2, -1, "macro"),
     (r"\b(insolven\w*|bankrupt\w*|withdrawals? (halted|paused|frozen|suspended)|depeg\w*)\b", 3, -1, "crypto-crisis"),
     (r"\b(hack(ed)?|exploit(ed)?|drained|stolen|breach)\b", 2, -1, "crypto-hack"),
+    # A threat to the maths Bitcoin itself rests on (keys, signatures): a Bitcoin-specific shock, not macro.
+    # Added after the 2026-12-03 drop, when every "quantum fears" headline was rated 0 and /why blamed oil.
+    # 2 for talk of the threat in general; 3 only when the headline names Bitcoin or an official warning.
+    (_SECURITY, 2, -1, "crypto-security"),
+    (rf"^(?=.*\b(bitcoin|btc|nsa|nist|government|gov'?t|white house)\b).*(?:{_SECURITY})", 3, -1, "crypto-security"),
     (r"\b(sec (sues|charges)|lawsuit|crackdown|bans? (crypto|bitcoin)|delist\w*)\b", 2, -1, "regulation"),
     (r"\bliquidations?\b", 1, -1, "crypto-market"),
     # descriptions of market moves - shown as context, never treated as a cause
@@ -179,7 +187,8 @@ PROMPT = """You rate news headlines for their likely effect on the Bitcoin price
 For each headline give:
 - impact 0-3: 0 = irrelevant, or a routine update on an ongoing story with nothing new;
   1 = minor; 2 = notable, could move crypto ~0.5-1%; 3 = major NEW shock (war breaking out,
-  oil embargo, surprise Fed move, big exchange collapse, major hack).
+  oil embargo, surprise Fed move, big exchange collapse, major hack, a credible threat to
+  Bitcoin's own security or cryptography).
 - direction for BTC: -1 bearish / risk-off, 0 unclear, +1 bullish / risk-on.
 - category: one or two words.
 - reason: under 12 words.
@@ -284,7 +293,7 @@ def headlines_between(t0: datetime, t1: datetime) -> list[dict]:
     return sorted(items.values(), key=lambda x: x["published"])
 
 
-KEYWORD_VERSION = "3"
+KEYWORD_VERSION = "4"
 
 
 def _rescore_if_rules_changed() -> None:

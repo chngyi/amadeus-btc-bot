@@ -207,6 +207,10 @@ def _f(x, d=1) -> str:
 NAMES = {"es": "S&P fut", "nq": "Nasdaq fut", "dxy": "Dollar", "gold": "Gold", "oil": "Oil", "us10y": "10y yield"}
 
 
+CLAUDE_TOP = 20   # best-ranked headlines Claude is shown...
+CLAUDE_BTC = 12   # ...plus this many that name Bitcoin, nearest the move, whatever they were rated
+
+
 def ranked_headlines(ev: dict) -> list[dict]:
     m = ev["main"]
     sign = -1 if m["kind"] == "down" else 1
@@ -218,8 +222,35 @@ def ranked_headlines(ev: dict) -> list[dict]:
         score += 0.8 if crypto else 0
         score -= 0.15 * abs(lag)
         if h["impact"] > 0 or crypto:
-            out.append({**h, "lag_h": lag, "rank": score, "after": h["published"] > m["t1"]})
+            out.append({**h, "lag_h": lag, "rank": score, "after": h["published"] > m["t1"], "crypto": crypto})
     return sorted(out, key=lambda x: -x["rank"])
+
+
+def claude_headlines(ev: dict) -> list[dict]:
+    """What Claude gets to read, oldest first. The ranking leans on the headline ratings, so a kind
+    of story the ratings don't know (rated 0) used to be crowded out by dozens of rated macro
+    headlines - on 2026-12-03 Claude never saw a single "quantum fears" headline and blamed oil.
+    Headlines that name Bitcoin now get seats of their own: they are where reporters say why it moved."""
+    m = ev["main"]
+    ranked = ranked_headlines(ev)
+    dur = (m["t1"] - m["t0"]).total_seconds() / 3600
+    away = lambda h: max(0.0, -h["lag_h"], h["lag_h"] - dur)   # hours outside the move itself
+    btc = sorted((h for h in ranked[CLAUDE_TOP:] if h["crypto"]), key=away)[:CLAUDE_BTC]
+    return sorted(ranked[:CLAUDE_TOP] + btc, key=lambda h: h["published"])
+
+
+def size_check(ev: dict) -> str:
+    """BTC's move next to ETH, SOL and stocks, in words: the quickest test of 'Bitcoin-specific or everything?'"""
+    m = ev["main"]
+    parts = []
+    for key, name in (("eth", "ETH"), ("sol", "SOL")):
+        v = ev.get(key)
+        if v:
+            parts.append(f"{abs(m['pct'] / v):.1f}x {name}'s {v:+.1f}%" if v * m["pct"] > 0 else f"{name} went the other way ({v:+.1f}%)")
+    es = (ev.get("cross") or {}).get("es")
+    if es:
+        parts.append(f"{abs(m['pct'] / es):.0f}x S&P futures' {es:+.1f}%" if es * m["pct"] > 0 else f"S&P futures went the other way ({es:+.1f}%)")
+    return f"BTC's {m['pct']:+.1f}% was " + ", ".join(parts) + "." if parts else "(nothing to compare with)"
 
 
 def rule_read(ev: dict) -> str:
@@ -289,7 +320,7 @@ def rule_read(ev: dict) -> str:
 
 
 def claude_read(ev: dict, facts: str) -> str:
-    heads = ranked_headlines(ev)[:30]
+    heads = claude_headlines(ev)
     hl = "\n".join(f"- [{_t(h['published'])}, {h['lag_h']:+.1f}h vs move start] {h['title']} ({h['source']})"
                    for h in heads) or "(none found)"
     prompt = f"""You are {BOT_NAME}, a sharp, honest crypto market analyst in a Telegram chat.
@@ -298,8 +329,18 @@ The user asked: "{ev.get('question', '')}"
 Measured facts about the move (times in {DISPLAY_TZ}):
 {facts}
 
-Headlines published from 3h before to 3h after the move:
+Size check: {size_check(ev)}
+
+Headlines published from 3h before to 3h after the move, oldest first:
 {hl}
+
+How to read the evidence:
+- Size and scope first. If BTC moved far more than ETH, SOL and stocks, the cause is probably specific to
+  Bitcoin, not macro: look for a headline about Bitcoin itself. Only call moves "in line" if they are similar in size.
+- A story that has been running for days (a war, an expected rate decision) rarely explains a sudden move by
+  itself. Prefer what was NEW in the hours around the start, even if fewer headlines cover it.
+- Open interest RISING during a move means new positions were opened into it; FALLING means positions were
+  closed or liquidated.
 
 Explain why BTC moved, using ONLY this evidence.
 - First line: the most likely cause, in one sentence.
