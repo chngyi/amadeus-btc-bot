@@ -18,6 +18,7 @@ from telegram.ext import (Application, CommandHandler, ContextTypes, MessageHand
                           filters)
 
 import explain
+import flow
 import hyperliquid as hl
 import liqmap
 import market
@@ -36,7 +37,13 @@ logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=loggin
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("bot")
 
-ASK_PATTERN = re.compile(r"\b(long|short|btc|bitcoin|buy|sell|position|call|signal|should i|volatil\w*|risk\w*|stop|calm|vol)\b", re.I)
+ASK_PATTERN = re.compile(r"\b(long|short|btc|bitcoin|buy|sell|position|call|signal|should i|volatil\w*|risk\w*|stop|calm|vol"
+                         r"|go(ing|es)? (up|down)|fall\w*|drop\w*|ris(e|es|ing)|pump\w*|dump\w*|crash\w*|recover\w*|higher|lower"
+                         r"|bull\w*|bear\w*|price)\b", re.I)
+# Questions about the move happening now ("will it keep falling?", "who's selling?", "is this a cascade?").
+FLOW_PATTERN = re.compile(r"\b(order ?flow|flow|tape|who(?:'s| is) (selling|buying)|keeps? (falling|dropping|going|rising|pumping|dumping|sliding)"
+                          r"|still (falling|dropping|rising)|bounc\w*|bottom(ed)?|cascade|squeeze|absor\w*|defend\w*"
+                          r"|(spot|futures)[- ](led|driven))\b", re.I)
 NEWS_PATTERN = re.compile(r"\b(news|headlines?|happening|war|oil|fed|cpi)\b", re.I)
 STATUS_PATTERN = re.compile(r"\b(status|alive|are you (there|up|on|awake))\b", re.I)
 WHALE_PATTERN = re.compile(r"\b(whales?|liquidations?|walls?|spoof\w*|order ?books?|liquidity|clusters?|depth)\b", re.I)
@@ -171,6 +178,8 @@ HELP = (f"I'm {BOT_NAME}. I tell you how much BTC is likely to move in the next 
         "/whales on|off\n"
         "/hl - the Hyperliquid top 20 traders: what they hold, and the three wallets that copy them; /hl on|off\n"
         "/heatmap - a picture of where the 1,000 biggest Hyperliquid accounts' BTC positions get liquidated\n"
+        "/flow (or \"will it keep falling?\", \"who's selling?\") - the move happening now: is it futures or spot, "
+        "forced liquidations or by choice, and is a level being defended\n"
         "/market - the wider picture: futures positioning and funding, what options price in, liquidations, "
         "key levels, what's coming up. I send it once a day too; /market on|off\n"
         "/report - my weekly report card: uptime, forecast accuracy, the four wallets\n"
@@ -458,6 +467,9 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await cmd_hl(update, ctx)
     elif WALLET_PATTERN.search(text):
         await cmd_wallet(update, ctx)
+    elif FLOW_PATTERN.search(text) and not ALERT_REQ_PATTERN.search(text) \
+            and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
+        await cmd_flow(update, ctx)
     elif WHALE_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
         await cmd_whales(update, ctx)
     elif REPORT_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
@@ -780,6 +792,18 @@ async def market_job(ctx: ContextTypes.DEFAULT_TYPE):
             log.warning("market snapshot failed: %s", e)
 
 
+async def cmd_flow(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await guard(update):
+        return
+    msg = await update.effective_message.reply_text("Reading the order flow (a few seconds)...")
+    try:
+        snap = await asyncio.to_thread(flow.collect)
+        await msg.edit_text(flow.text(snap, ZoneInfo(DISPLAY_TZ))[:4096])
+    except Exception as e:
+        log.exception("flow read failed")
+        await msg.edit_text(f"Couldn't read the flow: {e}")
+
+
 async def cmd_market(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await guard(update):
         return
@@ -953,6 +977,7 @@ def main():
     app.add_handler(CommandHandler(["whales", "whale"], cmd_whales))
     app.add_handler(CommandHandler(["hl", "hyperliquid", "top", "copy"], cmd_hl))
     app.add_handler(CommandHandler(["heatmap", "liqmap", "map"], cmd_heatmap))
+    app.add_handler(CommandHandler(["flow", "tape", "orderflow"], cmd_flow))
     app.add_handler(CommandHandler(["market", "snapshot", "brief"], cmd_market))
     app.add_handler(CommandHandler("report", cmd_report))
     app.add_handler(CommandHandler("retrain", cmd_retrain))
