@@ -165,7 +165,7 @@ She only works while the PC is awake and online.
 - **What a restart loses:** open trades, wallets and stats are in `paper_log.db` and survive. Hourly scans inside the gap are skipped, and Hyperliquid moves made while she was down aren't pinged (she silently records the positions she finds on startup).
 - **Only one copy at a time.** Two copies with the same bot token fight over Telegram and paper-trade everything twice.
 
-Moving her to a server later is just a matter of copying this folder (with `paper_log.db` and `.env`) over and running `python bot.py` there under something that restarts it.
+**Running her on a server instead:** [deploy/README.md](deploy/README.md) is a step-by-step guide for a small AWS server (about $21 a month), with a setup script, a service that restarts her, and a check that the server can reach every exchange she reads.
 
 ## Files
 `config.py` (settings) · `data.py` (Binance + Yahoo downloads) · `features.py` (signals) · `model.py` (training + backtest) · `vol_model.py` (volatility forecast) · `signal_engine.py` (current call + message) · `paper_log.py` (SQLite paper trades) · `news.py` (headlines + calendar) · `explain.py` (why it moved) · `whales.py` (whale watch) · `hyperliquid.py` (top traders and the copy wallets) · `liqmap.py` (liquidation map) · `chat.py` (conversation through Claude) · `flow.py` (order-flow read of the current move) · `liqs.py` (liquidations reported by six exchanges) · `market.py` (market snapshot and daily briefing) · `report.py` (weekly report card) · `bot.py` (Telegram) · `train.py` · `check.py`
