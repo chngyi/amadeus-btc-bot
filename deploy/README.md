@@ -129,6 +129,27 @@ Connect as in step 4, `cd amadeus-btc-bot`, then:
 
 To bring her history back to the PC one day, stop her and copy `paper_log.db` the other way with `scp`.
 
+## Publishing the dashboard (optional)
+
+The dashboard in `dash/` can be a public website without opening the server to the internet:
+
+```
+visitor --HTTPS--> CloudFront address --reads--> private S3 bucket <--uploads-- the bot (every minute)
+```
+
+1. **A private S3 bucket** in the server's region, with "Block all public access" left on.
+2. **A CloudFront distribution** with that bucket as its origin, using an origin access control (OAC), default root object
+   `index.html`, "Redirect HTTP to HTTPS", the managed `CachingOptimized` cache policy and the managed `SecurityHeadersPolicy`.
+   The bucket policy lets only that one distribution read (`s3:GetObject`, with a condition on the distribution's ARN).
+3. **A role for the server** (an instance profile) that may do one thing: `s3:PutObject` on `index.html` and `data.json` in that
+   bucket. The bot uses it automatically, so no AWS key is stored anywhere.
+4. In `.env` on the server add `DASH_BUCKET=<bucket name>` (and `DASH_REGION=` if it isn't `ap-southeast-2`), then
+   `sudo systemctl restart amadeus`.
+
+She uploads the data file every minute with a 20-second cache time and the page whenever it changes. The cost is a few cents a
+month: about 44,000 uploads at S3's request price, with CloudFront's free allowance covering the visitors. `/status` shows
+"Dashboard snapshot" failing if an upload does not go through.
+
 ## If something goes wrong
 
 - **`ssh` says "Connection timed out".** Your home internet address changed. In the EC2 console open the

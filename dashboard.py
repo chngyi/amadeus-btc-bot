@@ -1,9 +1,10 @@
 """Dashboard snapshot: everything Amadeus knows right now, as one JSON file for the web page in dash/.
 
 The bot rewrites `dash/data.json` every minute (bot.dash_job); `dash/index.html` is a static page
-that reads it. Nothing here serves the web or listens on a port: publishing the folder is a
-separate, deliberate step. The page is read-only and holds no secrets - only market data and
-the paper wallets - so the file can be public.
+that reads it. Nothing here serves the web or listens on a port. With DASH_BUCKET set, `publish`
+uploads both files to a private S3 bucket that a CloudFront address serves to the public, so the
+server itself stays closed. The page is read-only and holds no secrets - only market data and
+the paper wallets.
 
 Stage 1 of the dashboard: the readings she already has, drawn instead of written. Real data
 only. (The owner has asked for an ESTIMATED cross-exchange liquidation heatmap in a later stage;
@@ -29,7 +30,7 @@ import liqmap
 import market
 import news
 import paper_log as pl
-from config import BOT_NAME, DISPLAY_TZ, FIXED_LEVERAGE, HORIZON_H, ROOT, START_EQUITY
+from config import BOT_NAME, DASH_BUCKET, DASH_REGION, DISPLAY_TZ, FIXED_LEVERAGE, HORIZON_H, ROOT, START_EQUITY
 from data import klines
 
 log = logging.getLogger("dashboard")
@@ -42,6 +43,8 @@ LIQ_HIST_ROWS = 48        # hourly liquidation history shown
 SCORE_ROWS = 72           # volatility forecasts shown against what happened
 HEADLINES = 8
 VERSION = 1               # bump when the page needs a field the old snapshot lacks
+DATA_MAX_AGE = 20         # seconds a browser or CloudFront may reuse data.json (the page asks every 20s)
+PAGE_MAX_AGE = 300        # ...and the page itself
 
 _started = datetime.now(timezone.utc)
 _market: dict = {"t": 0.0, "snap": None}   # the last wide snapshot and when it was taken
@@ -251,8 +254,43 @@ def write(snap: dict, path: Path = DATA_FILE) -> int:
     return len(text)
 
 
+_s3 = None
+_page_sent: dict = {"mtime": None}   # index.html is uploaded once per process, and again if the file changes
+
+
+def _client():
+    """One S3 client for the life of the process. Credentials come from the server's own role;
+    nothing is stored in .env."""
+    global _s3
+    if _s3 is None:
+        import boto3
+        from botocore.config import Config
+        _s3 = boto3.client("s3", region_name=DASH_REGION, config=Config(
+            connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 2, "mode": "standard"}))
+    return _s3
+
+
+def publish() -> bool:
+    """Upload the data file (every time) and the page (when it changed) to DASH_BUCKET.
+    Returns False when publishing is switched off. Errors propagate: dash_job records them for /status."""
+    if not DASH_BUCKET:
+        return False
+    s3 = _client()
+    page = DASH_DIR / "index.html"
+    mtime = page.stat().st_mtime
+    if _page_sent["mtime"] != mtime:
+        s3.upload_file(str(page), DASH_BUCKET, "index.html",
+                       ExtraArgs={"ContentType": "text/html; charset=utf-8", "CacheControl": f"max-age={PAGE_MAX_AGE}"})
+        _page_sent["mtime"] = mtime
+    s3.upload_file(str(DATA_FILE), DASH_BUCKET, "data.json",
+                   ExtraArgs={"ContentType": "application/json", "CacheControl": f"max-age={DATA_MAX_AGE}"})
+    return True
+
+
 def refresh() -> int:
-    return write(build())
+    n = write(build())
+    publish()
+    return n
 
 
 if __name__ == "__main__":

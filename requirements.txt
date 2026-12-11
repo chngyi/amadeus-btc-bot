@@ -11,3 +11,4 @@ websockets>=12   # live Binance liquidation feed (whale watch)
 anthropic>=1.17,<2   # only used if ANTHROPIC_API_KEY is set (Claude news scorer + "why it moved")
 tzdata>=2024.1
 matplotlib>=3.8
+boto3>=1.35   # only used when DASH_BUCKET is set (publishing the dashboard to S3)

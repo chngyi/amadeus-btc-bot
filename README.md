@@ -152,7 +152,7 @@ Hyperliquid is a crypto exchange that runs on its own public blockchain, so unli
 
 - While she runs she rewrites `dash/data.json` every minute (`DASHBOARD=0` in `.env` turns that off). The page is one self-contained file with no outside scripts; it re-reads the data every 20 seconds and says "stale" if the data stops arriving.
 - To look at it on the machine she runs on: `python -m http.server 8765 --bind 127.0.0.1 --directory dash`, then open `http://localhost:8765`.
-- The page is read-only and holds no secrets (market data and paper wallets only), so the folder can be published as a static site. It is not published by default.
+- The page is read-only and holds no secrets (market data and paper wallets only). To publish it, set `DASH_BUCKET` in `.env` to an S3 bucket: after every rewrite she uploads the page and the data file there, and a CloudFront address in front of the bucket is what the public opens. The server itself stays closed to the internet. [deploy/README.md](deploy/README.md) has the setup.
 - Real, published data only in this stage. A model-estimated liquidation heatmap across exchanges is planned for a later stage and will be labelled as an estimate and scored against the liquidations that actually happen.
 
 ## Read this before trusting her

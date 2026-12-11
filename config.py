@@ -30,6 +30,10 @@ DISPLAY_TZ = os.getenv("DISPLAY_TZ", "Asia/Tokyo")  # times in messages
 # alerts you when the pings stop. Only the request itself is sent, no data. Empty = off.
 HEARTBEAT_URL = os.getenv("HEARTBEAT_URL", "")
 DASHBOARD = os.getenv("DASHBOARD", "1") == "1"   # rewrite dash/data.json every minute for the web page in dash/
+# Publishing the dashboard: if set, the page and its data file are uploaded to this S3 bucket after every
+# rewrite (a CloudFront address in front of the bucket is what the public opens). Empty = not published.
+DASH_BUCKET = os.getenv("DASH_BUCKET", "")
+DASH_REGION = os.getenv("DASH_REGION", "ap-southeast-2")
 BRIEF_HOUR = int(os.getenv("BRIEF_HOUR", "8"))   # daily market briefing: first chance at or after this hour, DISPLAY_TZ
 
 # --- News (optional: Claude rates headlines; without a key, keyword rules do) ---
