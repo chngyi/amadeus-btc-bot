@@ -22,6 +22,7 @@ import explain
 import flow
 import hyperliquid as hl
 import liqmap
+import liqs
 import market
 import news
 import paper_log as pl
@@ -325,7 +326,9 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     lines.append("News scorer: " + _news_scorer_status(now))
     lines.append(chat.status_line(now) + ".")
     feed_ok, feed_txt = whales.feed_text(now)
-    lines.append("Liquidation feed: " + ("" if feed_ok else "⚠ ") + feed_txt)
+    lines.append("Liquidation feed (Binance): " + ("" if feed_ok else "⚠ ") + feed_txt)
+    bybit_ok, bybit_txt = liqs.bybit_text(now)
+    lines.append("Liquidation feed (Bybit): " + ("" if bybit_ok else "⚠ ") + bybit_txt)
     t = hl.top_refreshed()
     lines.append(f"Hyperliquid: tracking {len(hl.top())}" + (f" (list refreshed {_dur(now - t)} ago)" if t else
                                                              " - ⚠ list not loaded yet")
@@ -993,6 +996,7 @@ async def on_startup(app: Application):
     nxt_min = now.replace(second=0, microsecond=0) + timedelta(minutes=1, seconds=5)
     app.job_queue.run_repeating(whale_job, interval=60, first=(nxt_min - now).total_seconds())
     app.bot_data["liq_task"] = asyncio.create_task(whales.liquidation_listener())
+    app.bot_data["bybit_task"] = asyncio.create_task(liqs.bybit_listener())
     # Hyperliquid: the list is re-picked daily (checked hourly); positions polled every minute, 30s off the whale job.
     app.job_queue.run_repeating(hl_refresh_job, interval=3600, first=15)
     app.job_queue.run_repeating(hl_job, interval=60, first=(nxt_min - now).total_seconds() + 30)
@@ -1014,9 +1018,10 @@ async def on_startup(app: Application):
 
 
 async def on_shutdown(app: Application):
-    task = app.bot_data.get("liq_task")
-    if task:
-        task.cancel()
+    for name in ("liq_task", "bybit_task"):
+        task = app.bot_data.get(name)
+        if task:
+            task.cancel()
 
 
 def main():

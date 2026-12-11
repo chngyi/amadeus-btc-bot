@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
+import liqs
 import market
 import whales
 from config import WHALE_LIQ_USD
@@ -107,27 +108,26 @@ def oi_read(w: dict) -> str | None:
     return head + f" (more than usual): leveraged positions are being CLOSED - {who}."
 
 
-def forced(w: dict, liq: dict, okx: dict | None) -> list[str]:
-    """liq: whales' Binance BTC totals for the window {"long","short","ok","mins"}; okx: last hour, or None."""
+def forced(w: dict, l: dict | None) -> list[str]:
+    """l: liqs.collect() - confirmed BTC liquidations per exchange over the last hour, or None."""
     out = []
     m = market._usd
     down = w["chg"] < 0
     side, word = ("long", "Longs") if down or w["chg"] == 0 else ("short", "Shorts")
-    total = 0.0
-    parts = []
-    if liq["ok"]:
-        total += liq[side]
-        parts.append(f"Binance {m(liq[side])}" + ("" if liq["mins"] >= w["minutes"] else f" in the {liq['mins']} min I've been listening"))
-    if okx:
-        total += okx[side]
-        parts.append(f"OKX {m(okx[side])}")
-    if not parts:
-        return ["• No liquidation data right now (" + liq["why"] + ")."]
-    out.append(f"• {word} force-closed in the last hour: " + ", ".join(parts) + " (at least: Binance's feed is capped).")
-    if liq["ok"] and liq["mins"] >= w["minutes"]:
+    if not l or not l["venues"]:
+        why = "; ".join(f"{n}: {r}" for n, r in (l or {}).get("down", {}).items()) or "no exchange answered"
+        return [f"• No liquidation data right now ({why})."]
+    total = l["total"][side]
+    note = liqs.caveats(l)
+    out.append(f"• {word} force-closed in the last hour, on {len(l['venues'])} exchanges: {m(total)}.")
+    out.append(f"  {liqs.breakdown(l, m, side)}" + (f". {note[0].upper() + note[1:]}." if note else ""))
+    if l["down"]:
+        out.append("• ⚠ No figure from: " + ", ".join(l["down"]) + ".")
+    bn = l["venues"].get("Binance")
+    if bn and bn["mins"] is None:
         flow_usd = w["perp"]["sell_usd"] if side == "long" else w["perp"]["buy_usd"]
         if flow_usd > 0:
-            out.append(f"• On Binance that is at least {liq[side] / flow_usd:.1%} of the futures market "
+            out.append(f"• On Binance that is at least {bn[side] / flow_usd:.1%} of the futures market "
                        f"{'selling' if side == 'long' else 'buying'} in that hour.")
     oi = w["oi"]
     moved = abs(w["chg"]) >= BIG_MOVE[w["minutes"]]
@@ -195,7 +195,7 @@ def collect(now: datetime | None = None) -> dict:
     def depth():
         return whales.fresh_depth(now) or whales.depth_stats(whales.fetch_books(), now)   # the bot's own reading if it has one
     jobs = {"spot": lambda: klines("BTCUSDT", "1m", start), "perp": lambda: klines("BTCUSDT", "1m", start, market="futures"),
-            "oi": lambda: open_interest(period="5m", limit=60), "okx": market.f_okx_liq, "depth": depth}
+            "oi": lambda: open_interest(period="5m", limit=60), "liqs": lambda: liqs.collect(now, MAIN), "depth": depth}
     ex = ThreadPoolExecutor(len(jobs))
     futs = {k: ex.submit(fn) for k, fn in jobs.items()}
     wait(futs.values(), timeout=FLOW_TIMEOUT)
@@ -210,15 +210,11 @@ def collect(now: datetime | None = None) -> dict:
     if got["spot"] is None or got["perp"] is None:
         raise RuntimeError("Binance isn't answering (" + "; ".join(errors.values())[:150] + ")")
     ws = {m: window(got["spot"], got["perp"], got["oi"], now, m) for m in WINDOWS}
-    ok, why = whales.feed_text(now)
-    started = whales.feed.get("started")
-    liq = {**whales.liq_totals(MAIN, now), "ok": ok, "why": why,
-           "mins": min(MAIN, int((now - started).total_seconds() // 60)) if started else 0}
     try:
         forecast = market.last_forecast(now)
     except Exception:
         forecast = None
-    return {"t": now, "w": ws, "liq": liq, "okx": got["okx"], "depth": got["depth"], "walls": standing_walls(now),
+    return {"t": now, "w": ws, "liqs": got["liqs"], "depth": got["depth"], "walls": standing_walls(now),
             "forecast": forecast, "errors": errors}
 
 
@@ -241,7 +237,7 @@ def text(s: dict, tz) -> str:
             for k in (15, 240) if (x := s["w"].get(k))]
     if also:
         lines.append("• Also: " + " · ".join(also) + ".")
-    lines += ["", "FORCED OR BY CHOICE"] + forced(w, s["liq"], s["okx"])
+    lines += ["", "FORCED OR BY CHOICE"] + forced(w, s["liqs"])
     lines += ["", "IS A LEVEL BEING DEFENDED", "• " + absorption(s["w"])] + level_lines(s["depth"], s["walls"], w["px"])
     fc = s.get("forecast")
     lines += ["", "This reads the present, it doesn't forecast. Net buying and selling like this is already in my model, "

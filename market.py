@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
+import liqs
 import news
 import paper_log as pl
 import whales
@@ -39,7 +40,6 @@ SKEW_TOL = 0.08           # no option within this of 25 delta = no skew shown
 SKEW_EVEN = 1.0           # under this many vol points apart, puts and calls count as priced alike
 BIG_EXPIRY_DAYS = 35      # "biggest expiry ahead" looks this far
 FUTURE_MIN_DAYS = 14      # the dated future used for the premium must have at least this long left
-OKX_CT_BTC = 0.01         # BTC per OKX BTC-USDT-SWAP contract
 CORR_MIN_N = 40           # hourly pairs needed before a correlation is shown
 MONTHS = {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())}
 
@@ -228,23 +228,6 @@ def f_dvol() -> dict:
 # 3) Flows: liquidations, spot vs futures, Coinbase premium
 # --------------------------------------------------------------------------
 
-def okx_liq_view(details: list[dict], now: datetime, minutes: int = 60) -> dict:
-    """OKX BTC-USDT perp liquidations in the last `minutes`. posSide is the position that was closed.
-    The feed returns its newest 100; in a cascade those may not reach back the full hour (`partial`)."""
-    cutoff = now - timedelta(minutes=minutes)
-    out = {"long": 0.0, "short": 0.0}
-    for x in details:
-        if _ms(x["ts"]) >= cutoff and x.get("posSide") in out:
-            out[x["posSide"]] += float(x["sz"]) * OKX_CT_BTC * float(x["bkPx"])
-    out["partial"] = len(details) >= 100 and min(_ms(x["ts"]) for x in details) > cutoff
-    return out
-
-
-def f_okx_liq() -> dict:
-    d = _get("https://www.okx.com/api/v5/public/liquidation-orders", {"instType": "SWAP", "uly": "BTC-USDT", "state": "filled"})["data"]
-    return okx_liq_view(d[0]["details"] if d else [], _now())
-
-
 def f_flows() -> dict:
     """Last 24 closed hours on Binance: $ traded and net market-order buying, spot vs the perp."""
     start = int((time.time() - 25 * 3600) * 1000)
@@ -266,7 +249,8 @@ def f_prem() -> dict:
 
 
 def liq_local(now: datetime) -> dict:
-    """From the live Binance feed (whales.py): BTC and all-coin liquidations in the last hour."""
+    """From the live Binance feed (whales.py): all-coin liquidations in the last hour (and BTC, kept for the
+    hourly log). BTC across exchanges is liqs.collect()."""
     ok, why = whales.feed_text(now)
     started = whales.feed.get("started")
     mins = min(60, int((now - started).total_seconds() // 60)) if started else 0   # she may have just started
@@ -363,11 +347,11 @@ def f_dom() -> dict:
 # --------------------------------------------------------------------------
 
 FETCHERS = {"bn": f_bn, "oi": f_oi, "ls": f_ls, "bybit": f_bybit, "okx": f_okx, "hl": f_hl, "futs": f_futs,
-            "opts": f_opts, "dvol": f_dvol, "okx_liq": f_okx_liq, "flows": f_flows, "prem": f_prem,
+            "opts": f_opts, "dvol": f_dvol, "liqs": liqs.collect, "flows": f_flows, "prem": f_prem,
             "levels": f_levels, "corr": f_corr, "stables": f_stables, "fng": f_fng, "dom": f_dom}
 NAMES = {"bn": "Binance funding", "oi": "Binance open interest", "ls": "Binance long/short", "bybit": "Bybit",
          "okx": "OKX funding", "hl": "Hyperliquid", "futs": "Deribit futures", "opts": "Deribit options",
-         "dvol": "Deribit DVOL", "okx_liq": "OKX liquidations", "flows": "Binance volume", "prem": "Coinbase premium",
+         "dvol": "Deribit DVOL", "liqs": "exchange liquidations", "flows": "Binance volume", "prem": "Coinbase premium",
          "levels": "daily bars", "corr": "correlations", "stables": "stablecoins", "fng": "Fear & Greed",
          "dom": "BTC dominance"}
 
@@ -412,6 +396,7 @@ def log_snap(snap: dict) -> None:
     g = lambda k, f: (snap.get(k) or {}).get(f)
     opts = snap.get("opts") or {}
     liq = snap["liq"]
+    lv = lambda name, side: (((snap.get("liqs") or {}).get("venues") or {}).get(name) or {}).get(side)   # None = no figure
     d = {"oi_usd": g("oi", "usd"), "oi_chg": g("oi", "chg"), "acc_long": g("ls", "acc_long"), "top_long": g("ls", "top_long"),
          "f_bn": g("bn", "funding"), "f_bybit": g("bybit", "funding"), "f_okx": g("okx", "funding"), "f_hl": g("hl", "funding"),
          "basis_ann": g("futs", "annual"), "dvol": g("dvol", "now"), "skew": (opts.get("skew") or {}).get("skew"),
@@ -420,7 +405,9 @@ def log_snap(snap: dict) -> None:
          "perp_usd": g("flows", "perp_usd"), "spot_net": g("flows", "spot_net"), "perp_net": g("flows", "perp_net"),
          "liq_feed_ok": liq["ok"], "liq_btc_long": liq["btc"]["long"], "liq_btc_short": liq["btc"]["short"],
          "liq_all_long": liq["all"]["long"], "liq_all_short": liq["all"]["short"],
-         "okx_liq_long": g("okx_liq", "long"), "okx_liq_short": g("okx_liq", "short"),
+         "okx_liq_long": lv("OKX", "long"), "okx_liq_short": lv("OKX", "short"),
+         **{f"liq_{n.lower()}_{s}": lv(n, s) for n in ("Bybit", "Gate", "HTX", "Bitfinex") for s in ("long", "short")},
+         "liq_min": ",".join(n for n, v in ((snap.get("liqs") or {}).get("venues") or {}).items() if v["floor"] or v["mins"] is not None) or None,
          "stables": g("stables", "usd"), "fng": g("fng", "v"), "dom": g("dom", "btc")}
     with pl._db() as con:
         con.execute(SCHEMA)
@@ -502,18 +489,16 @@ def _options(s: dict, tz) -> list[str]:
 def _flows(s: dict) -> list[str]:
     out = []
     lq = s["liq"]
-    pair = lambda d: f"longs {_usd(d['long'])} / shorts {_usd(d['short'])}"
-    venues = []
-    span = "" if lq["mins"] >= 60 else f" in the {lq['mins']} min I've been listening"
-    if lq["ok"]:
-        venues.append(f"Binance {pair(lq['btc'])}{span} (at least: its feed is capped at one a second)")
-    if s["okx_liq"]:
-        venues.append(f"OKX {pair(s['okx_liq'])}" + (" (at least)" if s["okx_liq"]["partial"] else ""))
-    if venues:
-        out.append("• BTC liquidations, last hour: " + "; ".join(venues) + ".")
-    if not lq["ok"]:
-        out.append(f"• ⚠ Binance liquidation feed: {lq['why']}.")
-    elif lq["all"]["long"] + lq["all"]["short"] > 0:
+    l = s.get("liqs")
+    if l and l["venues"]:
+        t = l["total"]
+        note = liqs.caveats(l)
+        out.append(f"• BTC liquidations reported by {len(l['venues'])} exchanges, last hour: longs {_usd(t['long'])} / "
+                   f"shorts {_usd(t['short'])}.")
+        out.append(f"  {liqs.breakdown(l, _usd)}" + (f". {note[0].upper() + note[1:]}." if note else ""))
+    if l and l["down"]:
+        out.append("• ⚠ No liquidation figure from: " + "; ".join(f"{n} ({w})" for n, w in l["down"].items()) + ".")
+    if lq["ok"] and lq["all"]["long"] + lq["all"]["short"] > 0:
         a = lq["all"]
         tot = a["long"] + a["short"]
         top = ", ".join(f"{c} {_usd(u)}" for c, u in a["top"])
