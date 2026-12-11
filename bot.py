@@ -18,6 +18,7 @@ from telegram.ext import (Application, CommandHandler, ContextTypes, MessageHand
                           filters)
 
 import chat
+import dashboard
 import explain
 import flow
 import hyperliquid as hl
@@ -30,7 +31,7 @@ import report
 import requests
 
 import whales
-from config import (ALLOWED_CHAT_ID, ANTHROPIC_API_KEY, BOT_NAME, BRIEF_HOUR, DISPLAY_TZ, FEE_ROUND_TRIP, FIXED_LEVERAGE, HORIZON_H,
+from config import (ALLOWED_CHAT_ID, ANTHROPIC_API_KEY, BOT_NAME, BRIEF_HOUR, DASHBOARD, DISPLAY_TZ, FEE_ROUND_TRIP, FIXED_LEVERAGE, HORIZON_H,
                     HEARTBEAT_URL, HL_PING_ALT_USD, HL_PING_USD, MIN_NOTIONAL, MODEL_PATH, REPORT_PATH, START_EQUITY, TELEGRAM_TOKEN)
 from data import btc_5m_since, funding_since
 from signal_engine import compute_signal, format_signal, levels_for, load_model
@@ -266,6 +267,8 @@ JOB_LABELS = {"hourly_scan": "Hourly scan", "resolve_job": "Trade/forecast check
               "market_job": "Market snapshot log", "brief_job": "Daily briefing / weekly report"}
 if HEARTBEAT_URL:
     JOB_LABELS["heartbeat_job"] = "Heartbeat"
+if DASHBOARD:
+    JOB_LABELS["dash_job"] = "Dashboard snapshot"
 
 
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -919,6 +922,16 @@ async def brief_job(ctx: ContextTypes.DEFAULT_TYPE):
             log.warning("briefing failed: %s", e)
 
 
+async def dash_job(ctx: ContextTypes.DEFAULT_TYPE):
+    """Every minute: rewrites dash/data.json for the web page. Never pings; a failure only shows in /status."""
+    try:
+        await asyncio.to_thread(dashboard.refresh)
+        _job_ok("dash_job")
+    except Exception as e:
+        if _job_failed("dash_job", e) == 1:
+            log.warning("dashboard snapshot failed: %s", e)
+
+
 async def heartbeat_job(ctx: ContextTypes.DEFAULT_TYPE):
     """Dead-man's switch: tells HEARTBEAT_URL she's alive. The pings stopping is the alert,
     so a failed ping is only logged (once per outage), never sent to Telegram."""
@@ -1006,6 +1019,8 @@ async def on_startup(app: Application):
     app.job_queue.run_repeating(brief_job, interval=600, first=120)
     if HEARTBEAT_URL:
         app.job_queue.run_repeating(heartbeat_job, interval=60, first=5)
+    if DASHBOARD:   # 20s after the minute: after the whale job's book reading, before the Hyperliquid poll
+        app.job_queue.run_repeating(dash_job, interval=60, first=(nxt_min - now).total_seconds() + 15)
     try:
         model()
         note = f"Model loaded (trained {model()['trained_at'][:10]})."

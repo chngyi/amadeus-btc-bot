@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Amadeus · BTC market board</title>
+<meta name="description" content="A live read of the Bitcoin market from Amadeus, a volatility-forecasting bot: who is driving the move, liquidations by exchange, positioning, options and paper wallets.">
+<style>
+  /* Colours do one job each. Blue = longs / buying / up. Orange = shorts / selling / down (a validated
+     colour-blind-safe pair on this surface). Text is always ink, never a series colour. */
+  :root { --surface:#fcfcfb; --card:#ffffff; --ink:#0b0b0b; --ink2:#52514e; --muted:#898781; --grid:#e1e0d9;
+          --long:#2a78d6; --short:#eb6834; --warn:#8a5a00; --warnbg:#fff4d6; --r:10px; }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; background:var(--surface); color:var(--ink); font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:1240px; margin:0 auto; padding:16px; }
+  header { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 18px; padding:4px 2px 14px; }
+  h1 { font-size:15px; margin:0; font-weight:650; letter-spacing:.01em; }
+  h1 span { color:var(--muted); font-weight:400; }
+  .px { font-size:34px; font-weight:680; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+  .sub { color:var(--ink2); font-variant-numeric:tabular-nums; }
+  .pill { margin-left:auto; padding:3px 10px; border-radius:99px; border:1px solid var(--grid); color:var(--ink2); font-size:12px; white-space:nowrap; }
+  .pill.stale { background:var(--warnbg); border-color:#e8cf8a; color:var(--warn); }
+  .grid { display:grid; gap:14px; grid-template-columns:repeat(12,1fr); }
+  .card { background:var(--card); border:1px solid var(--grid); border-radius:var(--r); padding:14px 16px; min-width:0; }
+  .c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}
+  @media (max-width:900px){ .c8,.c7,.c6,.c5,.c4{grid-column:span 12} .px{font-size:28px} }
+  h2 { font-size:12px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.07em; color:var(--ink2); font-weight:650; }
+  h2 small { text-transform:none; letter-spacing:0; font-weight:400; color:var(--muted); margin-left:6px; }
+  p { margin:6px 0; } .muted { color:var(--muted); } .note { color:var(--ink2); font-size:12.5px; }
+  .read { border-left:3px solid var(--grid); padding:2px 0 2px 10px; margin:10px 0 2px; color:var(--ink); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; }
+  .tile b { display:block; font-size:21px; font-weight:660; font-variant-numeric:tabular-nums; line-height:1.2; }
+  .tile span { color:var(--ink2); font-size:12px; } .tile em { font-style:normal; color:var(--muted); font-size:12px; display:block; }
+  svg { display:block; width:100%; height:auto; overflow:visible; }
+  svg text { font:11px system-ui,sans-serif; fill:var(--ink2); font-variant-numeric:tabular-nums; }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12px; color:var(--ink2); margin:0 0 8px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td,th { padding:4px 0; text-align:left; border-bottom:1px solid var(--grid); font-weight:400; }
+  td.n,th.n { text-align:right; } th { color:var(--muted); font-size:12px; } tr.now td { font-weight:650; border-bottom:2px solid var(--ink); }
+  .bar { display:flex; height:14px; border-radius:3px; overflow:hidden; background:var(--grid); gap:2px; }
+  .bar i { display:block; height:100%; } .bar .l { background:var(--long); } .bar .s { background:var(--short); }
+  .row { display:grid; grid-template-columns:86px 1fr minmax(74px,auto); gap:8px; align-items:center; margin:5px 0; font-variant-numeric:tabular-nums; }
+  .row .k { color:var(--ink2); } .row .v { text-align:right; white-space:nowrap; }
+  ul.news { list-style:none; margin:0; padding:0; } ul.news li { padding:6px 0; border-bottom:1px solid var(--grid); }
+  ul.news small { color:var(--muted); } .dots { letter-spacing:1px; color:var(--ink); margin-right:6px; }
+  .warn { background:var(--warnbg); color:var(--warn); border-radius:6px; padding:6px 10px; font-size:12.5px; margin-top:8px; }
+  footer { color:var(--ink2); font-size:12.5px; padding:18px 2px 30px; }
+  #tip { position:fixed; pointer-events:none; background:var(--ink); color:#fff; padding:6px 9px; border-radius:6px; font-size:12px;
+         line-height:1.4; white-space:pre; opacity:0; transition:opacity .08s; z-index:10; font-variant-numeric:tabular-nums; }
+  [data-tip] { cursor:default; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="name">Amadeus <span>· BTC market board</span></h1>
+    <div class="px" id="px">—</div>
+    <div class="sub" id="chg"></div>
+    <div class="pill" id="age">loading…</div>
+  </header>
+  <div class="grid" id="grid"></div>
+  <footer id="foot"></footer>
+</div>
+<div id="tip"></div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let D = null, TZ = "UTC";
+
+// ---------- formatting ----------
+const usd = (x, sign) => { if (x == null) return "—"; const a = Math.abs(x); const s = a >= 1e9 ? "$" + (a / 1e9).toFixed(2) + "B" : a >= 1e7 ? "$" + (a / 1e6).toFixed(0) + "M" : a >= 1e6 ? "$" + (a / 1e6).toFixed(1) + "M" : a >= 500 ? "$" + (a / 1e3).toFixed(0) + "k" : "$0"; return (x < 0 ? "−" : sign ? "+" : "") + s; };
+const num = (x, d = 0) => x == null ? "—" : x.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = (x, d = 1, sign = true) => x == null ? "—" : (x > 0 && sign ? "+" : x < 0 ? "−" : "") + Math.abs(x * 100).toFixed(d) + "%";
+const tfmt = (t, o) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, ...o }).format(new Date(t));
+const hm = (t) => tfmt(t, { hour: "2-digit", minute: "2-digit" });
+const dhm = (t) => tfmt(t, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const ago = (t) => { const s = Math.max(0, (Date.now() - new Date(t)) / 1000); return s < 90 ? Math.round(s) + "s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d"; };
+const strip = (s) => String(s || "").replace(/^[•→\s⚠]+/, "");
+
+// ---------- tooltip ----------
+const tip = $("#tip");
+document.addEventListener("mousemove", (e) => {
+  const el = e.target.closest("[data-tip]");
+  if (!el) { tip.style.opacity = 0; return; }
+  tip.textContent = el.getAttribute("data-tip"); tip.style.opacity = 1;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.min(window.innerWidth - w - 8, e.clientX + 14) + "px";
+  tip.style.top = Math.max(8, e.clientY - h - 12) + "px";
+});
+
+// ---------- small chart helpers (plain SVG) ----------
+const svg = (w, h, inner) => `<svg viewBox="0 0 ${w} ${h}" role="img">${inner}</svg>`;
+const line = (x1, y1, x2, y2, c = "var(--grid)", sw = 1, dash = "") => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="${sw}" ${dash ? `stroke-dasharray="${dash}"` : ""}/>`;
+const text = (x, y, s, anchor = "start", extra = "") => `<text x="${x}" y="${y}" text-anchor="${anchor}" ${extra}>${esc(s)}</text>`;
+const scale = (d0, d1, r0, r1) => (v) => r0 + (d1 === d0 ? 0 : (v - d0) / (d1 - d0)) * (r1 - r0);
+
+function priceChart(p, levels, px) {
+  const W = 760, H = 360, L = 8, R = 150, T = 10, B = 22, c = p.candles;
+  const marks = (levels || []).filter((l) => Math.abs(l[1] / px - 1) < 0.12);
+  let lo = Math.min(...c.map((k) => k[3]), ...marks.map((l) => l[1])), hi = Math.max(...c.map((k) => k[2]), ...marks.map((l) => l[1]));
+  const pad = (hi - lo) * 0.04; lo -= pad; hi += pad;
+  const x = scale(0, c.length, L, W - R), y = scale(lo, hi, H - B, T), bw = Math.max(1, (W - R - L) / c.length - 1.2);
+  let s = "";
+  for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4; s += line(L, y(v), W - R, y(v)) + text(L + 2, y(v) - 3, num(v)); }
+  c.forEach((k, i) => { if (i % 32 === 0) s += text(x(i), H - 6, dhm(k[0] * 1000).replace(/,/g, "")); });
+  c.forEach((k, i) => {
+    const up = k[4] >= k[1], col = up ? "var(--long)" : "var(--short)", cx = x(i) + bw / 2;
+    const tipTxt = `${dhm(k[0] * 1000)}\nopen ${num(k[1])}  high ${num(k[2])}\nlow  ${num(k[3])}  close ${num(k[4])}`;
+    s += `<g data-tip="${esc(tipTxt)}"><rect x="${x(i)}" y="${T}" width="${bw + 1.2}" height="${H - B - T}" fill="transparent"/>` + line(cx, y(k[2]), cx, y(k[3]), col, 1) +
+         `<rect x="${x(i)}" y="${Math.min(y(k[1]), y(k[4]))}" width="${bw}" height="${Math.max(1, Math.abs(y(k[1]) - y(k[4])))}" fill="${col}" rx="0.5"/></g>`;
+  });
+  // level lines, labels spread so they don't sit on top of each other
+  const lab = [...marks.map((l) => ({ n: l[0], v: l[1] })), { n: "now", v: px, now: true }].sort((a, b) => b.v - a.v);
+  let lastY = -99;
+  lab.forEach((l) => { const yy = y(l.v); l.ly = Math.max(yy, lastY + 13); lastY = l.ly; });
+  lab.forEach((l) => {
+    s += line(L, y(l.v), W - R, y(l.v), l.now ? "var(--ink)" : "var(--muted)", l.now ? 1.2 : 1, l.now ? "" : "4 3") + line(W - R, y(l.v), W - R + 8, l.ly - 4, "var(--muted)", 1);
+    s += text(W - R + 11, l.ly, `${num(l.v)} ${l.n}`, "start", l.now ? 'style="font-weight:650;fill:var(--ink)"' : "");
+  });
+  return svg(W, H, s);
+}
+
+function spark(points, opt = {}) {           // points: [[t, v]...]
+  const W = opt.w || 260, H = opt.h || 64, pts = points.filter((p) => p[1] != null);
+  if (pts.length < 2) return `<p class="muted">Not enough history yet.</p>`;
+  const vs = pts.map((p) => p[1]); let lo = Math.min(...vs, opt.base ?? Infinity), hi = Math.max(...vs, opt.base ?? -Infinity);
+  if (hi === lo) hi = lo + 1;
+  const x = scale(0, pts.length - 1, 4, W - 4), y = scale(lo, hi, H - 6, 8);
+  let s = opt.base != null ? line(4, y(opt.base), W - 4, y(opt.base), "var(--grid)", 1, "3 3") : "";
+  s += `<polyline fill="none" stroke="var(--ink)" stroke-width="1.8" stroke-linejoin="round" points="${pts.map((p, i) => `${x(i).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ")}"/>`;
+  s += `<circle cx="${x(pts.length - 1)}" cy="${y(vs[vs.length - 1])}" r="3" fill="var(--ink)"/>`;
+  return svg(W, H, s);
+}
+
+function forecastChart(series) {            // [made, median, lo, hi, actual]
+  const W = 420, H = 150, L = 30, R = 6, T = 8, B = 18, d = series;
+  if (d.length < 3) return `<p class="muted">Not enough checked forecasts yet.</p>`;
+  const hi = Math.max(...d.map((r) => Math.max(r[3] ?? 0, r[4] ?? 0))) * 1.05;
+  const x = scale(0, d.length - 1, L, W - R), y = scale(0, hi, H - B, T);
+  let s = "";
+  for (let i = 0; i <= 3; i++) { const v = hi * i / 3; s += line(L, y(v), W - R, y(v)) + text(L - 4, y(v) + 3, v.toFixed(1) + "%", "end"); }
+  s += `<polygon fill="var(--long)" opacity="0.16" points="${d.map((r, i) => `${x(i)},${y(r[3])}`).join(" ")} ${d.map((r, i) => `${x(i)},${y(r[2])}`).reverse().join(" ")}"/>`;
+  s += `<polyline fill="none" stroke="var(--long)" stroke-width="2" points="${d.map((r, i) => `${x(i)},${y(r[1])}`).join(" ")}"/>`;
+  d.forEach((r, i) => { if (r[4] != null) s += `<circle cx="${x(i)}" cy="${y(r[4])}" r="3.2" fill="var(--short)" stroke="var(--card)" stroke-width="1" data-tip="${esc(`${dhm(r[0])}\nforecast ${r[1].toFixed(2)}%  (80% band ${r[2].toFixed(2)}–${r[3].toFixed(2)}%)\nactual   ${r[4].toFixed(2)}%`)}"/>`; });
+  s += text(L, H - 4, dhm(d[0][0])) + text(W - R, H - 4, dhm(d[d.length - 1][0]), "end");
+  return svg(W, H, s);
+}
+
+function liqHistory(h) {                      // [t, longs, shorts] per hour: shorts up, longs down
+  const W = 560, H = 170, L = 44, R = 6, T = 10, B = 18;
+  if (!h.length) return `<p class="muted">No hourly history logged yet. It fills in one bar an hour while she runs.</p>`;
+  const m = Math.max(1, ...h.map((r) => Math.max(r[1], r[2]))), mid = T + (H - B - T) / 2, bw = Math.max(2, (W - L - R) / h.length - 2);
+  const x = scale(0, h.length, L, W - R), yy = scale(0, m, 0, (H - B - T) / 2 - 2);
+  let s = line(L, mid, W - R, mid, "var(--muted)") + text(L - 4, T + 8, usd(m), "end") + text(L - 4, H - B, usd(m), "end") + text(L - 4, mid + 3, "0", "end");
+  h.forEach((r, i) => {
+    const t = `${dhm(r[0])}\nshorts liquidated ${usd(r[2])}\nlongs liquidated  ${usd(r[1])}`;
+    s += `<g data-tip="${esc(t)}"><rect x="${x(i)}" y="${T}" width="${bw + 2}" height="${H - B - T}" fill="transparent"/>` +
+         `<rect x="${x(i)}" y="${mid - yy(r[2]) - 1}" width="${bw}" height="${yy(r[2])}" fill="var(--short)" rx="1.5"/>` +
+         `<rect x="${x(i)}" y="${mid + 1}" width="${bw}" height="${yy(r[1])}" fill="var(--long)" rx="1.5"/></g>`;
+  });
+  s += text(L, H - 4, dhm(h[0][0])) + text(W - R, H - 4, dhm(h[h.length - 1][0]), "end");
+  return svg(W, H, s);
+}
+
+function hlMap(m) {
+  const W = 420, H = 300, L = 58, R = 60, T = 8, B = 8, mark = m.mark, span = 0.12;
+  const rows = [...m.bands.short.map((b) => ({ p: b[0], u: b[1], s: "short" })), ...m.bands.long.map((b) => ({ p: b[0], u: b[1], s: "long" }))].filter((r) => Math.abs(r.p / mark - 1) <= span);
+  if (!rows.length) return `<p class="muted">No positions get liquidated within ${span * 100}% of price.</p>`;
+  const y = scale(mark * (1 + span), mark * (1 - span), T, H - B), mx = Math.max(...rows.map((r) => r.u)), x = scale(0, mx, 0, W - L - R);
+  const bh = Math.max(2, Math.abs(y(mark) - y(mark + m.band)) - 1.5);
+  let s = "";
+  [-0.1, -0.05, 0, 0.05, 0.1].forEach((d) => { const v = mark * (1 + d); s += line(L, y(v), W - R, y(v), d ? "var(--grid)" : "var(--ink)", d ? 1 : 1.3) + text(L - 5, y(v) + 3, num(v), "end") + text(W - R + 4, y(v) + 3, d ? pct(d, 0) : "price"); });
+  rows.forEach((r) => { s += `<rect x="${L}" y="${y(r.p + m.band) + 0.75}" width="${Math.max(1, x(r.u))}" height="${bh}" fill="var(--${r.s})" rx="1.5" data-tip="${esc(`${num(r.p)}–${num(r.p + m.band)}\n${usd(r.u)} of ${r.s}s liquidate here (${pct(r.p / mark - 1)})`)}"/>`; });
+  return svg(W, H, s);
+}
+
+const hbar = (label, long, short, max, extra = "") => `<div class="row"><span class="k">${esc(label)}</span>
+  <span><span class="bar" style="background:none"><i class="l" style="width:${(long / max * 50).toFixed(1)}%" data-tip="${esc(label)}: ${usd(long)} of longs liquidated"></i><i class="s" style="width:${(short / max * 50).toFixed(1)}%" data-tip="${esc(label)}: ${usd(short)} of shorts liquidated"></i></span></span>
+  <span class="v">${extra}${usd(long)} / ${usd(short)}</span></div>`;
+const share = (label, sell, tipName) => `<div class="row"><span class="k">${esc(label)}</span>
+  <span class="bar" data-tip="${esc(tipName)}: ${(100 - sell * 100).toFixed(0)}% of market orders were buys, ${(sell * 100).toFixed(0)}% sells"><i class="l" style="width:${(100 - sell * 100).toFixed(1)}%"></i><i class="s" style="width:${(sell * 100).toFixed(1)}%"></i></span>
+  <span class="v">${(sell * 100).toFixed(0)}% sells</span></div>`;
+const tile = (big, label, small = "") => `<div class="tile"><b>${big}</b><span>${esc(label)}</span>${small ? `<em>${small}</em>` : ""}</div>`;
+const card = (cls, title, body, small = "") => `<section class="card ${cls}"><h2>${esc(title)}${small ? `<small>${small}</small>` : ""}</h2>${body}</section>`;
+const LEG = `<div class="legend"><span><i style="background:var(--long)"></i>longs · buying · up</span><span><i style="background:var(--short)"></i>shorts · selling · down</span></div>`;
+
+// ---------- sections ----------
+function render() {
+  const d = D, m = d.market || {}, px = d.flow?.px ?? d.price?.candles?.at(-1)?.[4];
+  TZ = d.tz || "UTC";
+  $("#name").innerHTML = `${esc(d.name)} <span>· BTC market board</span>`;
+  $("#px").textContent = px ? num(px) : "—";
+  const day = m.day;
+  $("#chg").textContent = day ? `${pct(day.chg)} in 24h · low ${num(day.low)} · high ${num(day.high)}` : "";
+  document.title = (px ? num(px) + " · " : "") + d.name + " · BTC market board";
+  let g = "";
+
+  // price + levels
+  if (d.price) g += card("c8", "Price and the levels people watch", priceChart(d.price, m.levels?.levels, px) +
+    `<p class="note">15-minute candles, ${Math.round(d.price.candles.length / 4)} hours. Dashed lines are yesterday's and last week's high and low and the weekly and monthly open (UTC). ${m.levels?.ma200 ? `200-day average ${num(m.levels.ma200)} (price is ${pct(px / m.levels.ma200 - 1)} from it).` : ""}</p>`, "Binance spot");
+
+  // her forecast
+  const f = d.forecast, mo = d.model;
+  let fc = "";
+  if (f) {
+    fc += `<div class="tiles">${tile(f.range.toFixed(1) + "%", `expected high-to-low range, next ${f.horizon_h}h`, `80% of the time between ${f.lo.toFixed(1)}% and ${f.hi.toFixed(1)}%`)}
+      ${tile(esc(f.regime || "—"), "volatility regime", f.percentile != null ? `busier than ${(f.percentile * 100).toFixed(0)}% of her past year` : "")}
+      ${tile(f.p_big2 != null ? (f.p_big2 * 100).toFixed(0) + "%" : "—", "chance the range passes 2%")}</div>`;
+    if (f.age_min > 90) fc += `<div class="warn">This forecast is ${ago(f.made)} old. She makes one an hour while running.</div>`;
+    fc += `<p class="note" style="margin-top:12px">How her forecasts did: the line is what she expected, the band her 80% range, each dot what happened.</p>${forecastChart(f.series)}
+      <div class="legend"><span><i style="background:var(--long)"></i>forecast range</span><span><i style="background:var(--short);border-radius:50%"></i>actual range</span></div>
+      <p class="note">${f.checked} forecasts checked: ${f.inside != null ? (f.inside * 100).toFixed(0) + "% landed inside her 80% band" : "—"} (the aim is 80%).</p>`;
+  } else fc += `<p class="muted">No forecast logged yet.</p>`;
+  if (mo) fc += `<div class="read"><b>Direction: ${mo.edge.long || mo.edge.short ? "an edge was found in the backtest" : "no edge"}.</b> Her up-or-down model scores ${mo.auc?.toFixed(2)} where 0.50 is a coin flip, so this board makes no claim about where price goes. What she can forecast is how much it will move.</div>`;
+  g += card("c4", "Her forecast", fc, "volatility, not direction");
+
+  // who is driving
+  const fl = d.flow;
+  if (fl) {
+    let b = LEG;
+    [["15", "15 min"], ["60", "1 hour"], ["240", "4 hours"]].forEach(([k, n]) => { const w = fl.windows[k]; if (!w) return;
+      b += `<p style="margin:10px 0 2px"><b>${n}</b> <span class="sub">price ${pct(w.chg, 2)}${w.oi != null ? ` · open interest ${pct(w.oi, 1)}` : ""}</span></p>` + share("futures", w.perp_sell, `Futures, ${n}`) + share("spot", w.spot_sell, `Spot, ${n}`); });
+    b += `<div class="read">${esc(fl.driver)}</div>` + (fl.oi ? `<p class="note">${esc(fl.oi)}</p>` : "") + `<p class="note">${esc(fl.absorption)}</p>`;
+    g += card("c6", "Who is driving it", b, "share of market orders, Binance");
+  }
+
+  // forced or by choice
+  const lq = d.liqs;
+  if (lq) {
+    const vs = Object.entries(lq.venues), mx = Math.max(1, ...vs.map(([, v]) => Math.max(v.long, v.short)));
+    let b = LEG.replace("longs · buying · up", "longs liquidated").replace("shorts · selling · down", "shorts liquidated");
+    b += `<div class="tiles" style="margin-bottom:8px">${tile(usd(lq.total.long), "longs force-closed, last hour")}${tile(usd(lq.total.short), "shorts force-closed, last hour")}</div>`;
+    vs.forEach(([n, v]) => { b += hbar(n + (v.mins != null ? ` (${v.mins}m)` : ""), v.long, v.short, mx, v.floor ? "≥ " : ""); });
+    const verdict = (fl?.forced || []).find((x) => x.trim().startsWith("→"));
+    if (verdict) b += `<div class="read">${esc(strip(verdict))}</div>`;
+    b += `<p class="note">Each exchange's own published liquidations, ${vs.length} exchanges. ≥ = a minimum (Binance caps its feed). (12m) = a live feed she has only listened to that long.</p>`;
+    const down = Object.entries(lq.down || {});
+    if (down.length) b += `<div class="warn">No figure from ${down.map(([n, w]) => `${esc(n)} (${esc(w)})`).join(", ")}.</div>`;
+    g += card("c6", "Forced or by choice", b, "BTC liquidations by exchange");
+  }
+
+  // liquidation history + real map
+  g += card("c7", "Liquidations, hour by hour", LEG.replace("longs · buying · up", "longs liquidated (below the line)").replace("shorts · selling · down", "shorts liquidated (above)") + liqHistory(d.liq_history || []) +
+    `<p class="note">Totals she logged each hour from the exchanges above. Hours she wasn't running are missing, not zero, and the bars sit side by side whatever the gap between them.</p>`, "BTC, reporting exchanges");
+  const hm_ = d.hlmap;
+  g += card("c5", "Where positions get liquidated", !hm_ ? `<p class="muted">Not available.</p>` : !hm_.ready ? `<p class="muted">${esc(hm_.note)}</p>` :
+    LEG.replace("longs · buying · up", "longs (below price)").replace("shorts · selling · down", "shorts (above price)") + hlMap(hm_) +
+    `<p class="note">Real liquidation prices of the ${num(hm_.n_read)} biggest Hyperliquid accounts (${hm_.n_btc} hold BTC: ${usd(hm_.usd.long)} long, ${usd(hm_.usd.short)} short). One exchange only, and a small slice of the market. Not an estimate.</p>`, "Hyperliquid, real positions");
+
+  // positioning
+  if (d.market) {
+    let b = "";
+    const oi = Object.entries(m.oi || {}), mo_ = Math.max(1, ...oi.map(([, v]) => v));
+    b += `<p class="note" style="margin-top:0">Open futures contracts${m.oi_chg != null ? ` (Binance ${pct(m.oi_chg)} in 24h, counted in BTC)` : ""}</p>`;
+    oi.forEach(([n, v]) => { b += `<div class="row"><span class="k">${esc(n)}</span><span class="bar" data-tip="${esc(n)}: ${usd(v)} of open contracts"><i style="width:${(v / mo_ * 100).toFixed(1)}%;background:var(--ink2)"></i></span><span class="v">${usd(v)}</span></div>`; });
+    const fu = Object.entries(m.funding || {}), mf = Math.max(1e-6, ...fu.map(([, v]) => Math.abs(v)));
+    b += `<p class="note" style="margin-top:12px">Funding per 8 hours (above zero, longs pay shorts)</p>`;
+    fu.forEach(([n, v]) => { b += `<div class="row"><span class="k">${esc(n)}</span><span style="position:relative;height:14px;background:linear-gradient(var(--grid),var(--grid)) center/1px 100% no-repeat" data-tip="${esc(n)}: ${(v * 100).toFixed(4)}% per 8h, about ${pct(v * 3 * 365)} a year"><i style="position:absolute;top:1px;height:12px;border-radius:2px;background:var(--${v >= 0 ? "long" : "short"});${v >= 0 ? "left:50%" : "right:50%"};width:${(Math.abs(v) / mf * 48).toFixed(1)}%"></i></span><span class="v">${(v * 100).toFixed(4)}%</span></div>`; });
+    b += `<div class="tiles" style="margin-top:12px">${m.acc_long != null ? tile((m.acc_long * 100).toFixed(0) + "%", "of Binance accounts are long", "counts people, not money") : ""}
+      ${m.top_long != null ? tile((m.top_long * 100).toFixed(0) + "%", "top traders' positions long") : ""}
+      ${m.basis ? tile(pct(m.basis.annual), "a year: premium on the dated future", `expires ${tfmt(m.basis.t, { day: "numeric", month: "short" })}`) : ""}</div>`;
+    g += card("c6", "Positioning", b, "futures");
+
+    // options
+    let o = `<div class="tiles">`;
+    if (m.dvol) o += tile(m.dvol.now.toFixed(1), "implied volatility (DVOL)", `${m.dvol.pct_year != null ? `higher than ${(m.dvol.pct_year * 100).toFixed(0)}% of the past year · ` : ""}about ±${(m.dvol.now / Math.sqrt(365)).toFixed(1)}% a day`);
+    if (m.skew) o += tile((m.skew.skew > 0 ? "+" : "") + m.skew.skew.toFixed(1), "puts minus calls (25-delta, vol points)", m.skew.skew > 1 ? "protection against a fall costs more" : m.skew.skew < -1 ? "bets on a rise cost more" : "priced about the same");
+    if (m.pc != null) o += tile(m.pc.toFixed(2), "open puts per call");
+    o += `</div>`;
+    if (m.expiry) o += `<div class="read">Biggest expiry ahead: <b>${dhm(m.expiry.t)}</b>, ${num(m.expiry.oi_btc / 1e3)}k BTC${m.expiry.usd ? ` (${usd(m.expiry.usd)})` : ""}. Most held: ${num(m.expiry.put)} puts, ${num(m.expiry.call)} calls. Max pain ${num(m.expiry.pain)}.</div>`;
+    if (f && m.dvol) o += `<p class="note">Options price in about a ${(m.dvol.now / Math.sqrt(365 * 6) * 1.6).toFixed(1)}% range per 4 hours; her own forecast is ${f.range.toFixed(1)}%. Options usually price in a little more than happens.</p>`;
+    g += card("c6", "Options", o, "Deribit");
+
+    // levels table + book
+    if (m.levels && px) {
+      const rows = [...m.levels.levels.map((l) => ({ n: l[0], v: l[1] })), { n: "now", v: px, now: true }].sort((a, b) => b.v - a.v);
+      g += card("c6", "Levels", `<table><tr><th>level</th><th class="n">price</th><th class="n">from here</th></tr>${rows.map((r) => `<tr class="${r.now ? "now" : ""}"><td>${esc(r.n)}</td><td class="n">${num(r.v)}</td><td class="n">${r.now ? "" : pct(r.v / px - 1)}</td></tr>`).join("")}</table>
+        <p class="note">Highest since ${tfmt(m.levels.since, { month: "short", year: "numeric" })}: ${num(m.levels.top)} (${pct(px / m.levels.top - 1)}).</p>`, "UTC days and weeks");
+    }
+  }
+  const bk = d.book;
+  if (bk) {
+    const tot = bk.spot.bid + bk.spot.ask;
+    let b = `<p class="note" style="margin-top:0">Resting orders within 1% of price, ${bk.spot_n} spot exchanges</p>
+      <div class="bar" data-tip="Buy orders ${usd(bk.spot.bid)} · sell orders ${usd(bk.spot.ask)}"><i class="l" style="width:${(bk.spot.bid / tot * 100).toFixed(1)}%"></i><i class="s" style="width:${(bk.spot.ask / tot * 100).toFixed(1)}%"></i></div>
+      <p class="sub">buy orders ${usd(bk.spot.bid)} · sell orders ${usd(bk.spot.ask)}</p><table><tr><th>biggest clusters</th><th class="n">size</th><th class="n">from here</th></tr>`;
+    [...bk.clusters.ask.slice().reverse().map((c) => [c, "sell"]), ...bk.clusters.bid.map((c) => [c, "buy"])].forEach(([c, side]) => { b += `<tr><td>${side} ${num(c.band)}–${num(c.band + 100)} <span class="muted">(${c.venues} exch)</span></td><td class="n">${usd(c.usd)}</td><td class="n">${pct((c.band + 50) / bk.mid - 1)}</td></tr>`; });
+    b += `</table><p class="note">More buy orders than sell orders is not a reason to expect a rise: orders can be pulled before price arrives.</p>`;
+    g += card("c6", "Order book", b, "Binance, Coinbase, OKX, Kraken, Bitfinex, Bitstamp");
+  }
+
+  // wallets
+  const w = d.wallets;
+  if (w) {
+    let b = `<div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr))">`;
+    Object.values(w.books).forEach((k) => { b += `<div class="tile"><span>${esc(k.name)}</span><b>${"$" + num(k.balance)}${k.broke ? ' <span class="muted" style="font-size:12px">broke</span>' : ""}</b>
+      <em>${pct(k.balance / w.start - 1, 0)} since $${num(w.start)} · ${k.trades} ${k.won == null ? "rebalances" : `trades, ${k.won} won`}${k.btc_since != null ? ` · BTC itself ${pct(k.btc_since, 0)}` : ""}</em>${spark([[0, w.start], ...k.curve], { base: w.start })}</div>`; });
+    b += `</div><p class="note">Paper money only: no exchange is connected and nothing here is a real trade. Three wallets go all-in at ${num(w.leverage)}x on 4-hour trades; the mirror holds the top traders' average exposure. The dashed line is the starting $${num(w.start)}.</p>`;
+    g += card("c12", "Paper wallets", b, "a test of copying, not a track record to follow");
+  }
+
+  // news + backdrop
+  const nw = d.news;
+  if (nw) g += card("c7", "Headlines that matter", `<p class="sub" style="margin-top:0">News backdrop: <b>${esc(nw.label)}</b></p><ul class="news">${nw.items.map((i) => `<li><span class="dots" data-tip="impact ${i.impact} of 3">${"●".repeat(i.impact)}${"○".repeat(3 - i.impact)}</span>${esc(i.title)} <small>· ${esc(i.source)} · ${ago(i.t)} ago · ${i.direction < 0 ? "bearish" : i.direction > 0 ? "bullish" : "unclear"}</small></li>`).join("") || '<li class="muted">Nothing rated 2 or higher in the last 6 hours.</li>'}</ul>
+    <p class="note">News can only make her more cautious. It never upgrades a call.</p>`, "last 6 hours, rated 0–3");
+  if (d.market) {
+    let b = `<div class="tiles">`;
+    if (m.fng) b += tile(m.fng.v, "Fear & Greed", esc(m.fng.label));
+    if (m.dom != null) b += tile(m.dom.toFixed(1) + "%", "BTC share of crypto");
+    if (m.stables) b += tile(usd(m.stables.usd), "stablecoins", `${usd(m.stables.d7, true)} in 7 days`);
+    if (m.premium) b += tile(pct(m.premium.adj, 2), "Coinbase premium", "after USDT's own drift");
+    if (m.corr?.es30 != null) b += tile(m.corr.es30.toFixed(2), "move with S&P futures", "30 days, 1 = together");
+    b += `</div>`;
+    const ev = [...(m.next_funding ? [{ t: m.next_funding, title: "funding payment" }] : []), ...(m.expiry ? [{ t: m.expiry.t, title: "options expiry" }] : []), ...(m.events || []).map((e) => ({ t: e.t, title: "US data: " + e.title }))].filter((e) => new Date(e.t) > Date.now()).sort((a, c) => new Date(a.t) - new Date(c.t));
+    if (ev.length) b += `<table style="margin-top:12px"><tr><th>coming up</th><th class="n">when</th></tr>${ev.map((e) => `<tr><td>${esc(e.title)}</td><td class="n">${dhm(e.t)}</td></tr>`).join("")}</table>`;
+    g += card("c5", "Backdrop", b, `wide snapshot ${ago(m.t)} ago`);
+  }
+  $("#grid").innerHTML = g;
+
+  const errs = [...Object.keys(d.errors || {}), ...(m.errors || [])];
+  $("#foot").innerHTML = `<p><b>Description only.</b> Nothing on this page is a trade signal or advice, and none of it changes her call. Everything shown is real, published data; a model-estimated liquidation heatmap is planned and will be labelled as an estimate.</p>
+    <p>${esc(d.name)} is a Bitcoin volatility-forecasting bot, running since ${dhm(d.up_since)}. Times are ${esc(TZ)}.${errs.length ? ` <span class="muted">Not answering just now: ${esc(errs.join(", "))}.</span>` : ""}</p>`;
+}
+
+function tick() {
+  if (!D) return;
+  const s = (Date.now() - new Date(D.t)) / 1000, el = $("#age");
+  el.textContent = s < 180 ? `live · updated ${ago(D.t)} ago` : `stale · last update ${ago(D.t)} ago`;
+  el.className = "pill" + (s < 180 ? "" : " stale");
+}
+async function load() {
+  try {
+    const r = await fetch("data.json?" + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    if (!D || j.t !== D.t) { D = j; render(); }
+  } catch (e) { if (!D) $("#age").textContent = "no data yet"; }
+  tick();
+}
+load(); setInterval(load, 20000); setInterval(tick, 1000);
+</script>
+</body>
+</html>

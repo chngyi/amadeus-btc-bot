@@ -11,3 +11,7 @@ training_report.txt
 *.db-shm
 *.log
 .claude/
+
+# The dashboard page reads this file; the bot rewrites it every minute.
+dash/data.json
+dash/data.json.tmp

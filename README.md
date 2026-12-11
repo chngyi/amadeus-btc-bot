@@ -146,6 +146,15 @@ Hyperliquid is a crypto exchange that runs on its own public blockchain, so unli
 - **History for a proper test later:** every day she saves the top 1,000 of the leaderboard (`hl_snapshots`), and every hour the tracked 20's BTC positions and account sizes (`hl_positions`). After a month or two, these answer "do last month's winners keep winning next month?" using only what was known at the time. They also allow ranking traders on their **BTC** results instead of total profit.
 - Why it may not work: a top-20 month is partly luck, high leverage and survivorship (47,000+ accounts, someone always has a great month); some are market makers or hedgers whose BTC position isn't a bet on direction; and you only see a trade after it happened.
 
+## The dashboard (stage 1)
+
+`dash/index.html` is a web page that draws what she already knows instead of writing it: price with the levels people watch, her volatility forecast and how past forecasts did, who is driving the move, liquidations by exchange and hour by hour, the real Hyperliquid liquidation map, positioning, options, order book, the four paper wallets and the headlines.
+
+- While she runs she rewrites `dash/data.json` every minute (`DASHBOARD=0` in `.env` turns that off). The page is one self-contained file with no outside scripts; it re-reads the data every 20 seconds and says "stale" if the data stops arriving.
+- To look at it on the machine she runs on: `python -m http.server 8765 --bind 127.0.0.1 --directory dash`, then open `http://localhost:8765`.
+- The page is read-only and holds no secrets (market data and paper wallets only), so the folder can be published as a static site. It is not published by default.
+- Real, published data only in this stage. A model-estimated liquidation heatmap across exchanges is planned for a later stage and will be labelled as an estimate and scored against the liquidations that actually happen.
+
 ## Read this before trusting her
 
 On 2025–2026 data, her direction model scored an **AUC of 0.519** (0.5 is a coin flip). Even her strongest 10% of calls lost money on average before fees. Adding funding, flow and stock-market data didn't help. Don't trade her direction lean. The volatility side is the part that works.
@@ -168,4 +177,4 @@ She only works while the PC is awake and online.
 **Running her on a server instead:** [deploy/README.md](deploy/README.md) is a step-by-step guide for a small AWS server (about $21 a month), with a setup script, a service that restarts her, and a check that the server can reach every exchange she reads.
 
 ## Files
-`config.py` (settings) · `data.py` (Binance + Yahoo downloads) · `features.py` (signals) · `model.py` (training + backtest) · `vol_model.py` (volatility forecast) · `signal_engine.py` (current call + message) · `paper_log.py` (SQLite paper trades) · `news.py` (headlines + calendar) · `explain.py` (why it moved) · `whales.py` (whale watch) · `hyperliquid.py` (top traders and the copy wallets) · `liqmap.py` (liquidation map) · `chat.py` (conversation through Claude) · `flow.py` (order-flow read of the current move) · `liqs.py` (liquidations reported by six exchanges) · `market.py` (market snapshot and daily briefing) · `report.py` (weekly report card) · `bot.py` (Telegram) · `train.py` · `check.py`
+`config.py` (settings) · `data.py` (Binance + Yahoo downloads) · `features.py` (signals) · `model.py` (training + backtest) · `vol_model.py` (volatility forecast) · `signal_engine.py` (current call + message) · `paper_log.py` (SQLite paper trades) · `news.py` (headlines + calendar) · `explain.py` (why it moved) · `whales.py` (whale watch) · `hyperliquid.py` (top traders and the copy wallets) · `liqmap.py` (liquidation map) · `chat.py` (conversation through Claude) · `dashboard.py` + `dash/` (the web dashboard) · `flow.py` (order-flow read of the current move) · `liqs.py` (liquidations reported by six exchanges) · `market.py` (market snapshot and daily briefing) · `report.py` (weekly report card) · `bot.py` (Telegram) · `train.py` · `check.py`
