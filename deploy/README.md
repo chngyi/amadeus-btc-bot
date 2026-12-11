@@ -3,7 +3,7 @@
 This moves her from your PC to a small rented computer that is always on. It takes about 30 minutes.
 You do steps 1-3 in the AWS website, and the rest by typing commands.
 
-**What it costs:** an EC2 `t4g.small` in Tokyo is roughly $21 a month all-in (server about $16, public
+**What it costs:** an EC2 `t4g.small` is roughly $21 a month all-in (server about $16, public
 IP address $3.65, 20 GB disk about $2). A new AWS account's free credits cover the first months.
 Check current prices in the [AWS pricing calculator](https://calculator.aws/).
 
@@ -18,12 +18,17 @@ In the AWS console search for **Budgets** → *Create budget* → *Use a templat
 Set it to **$5** and enter your email. You get a mail if the bill is on course to pass it, so nothing can
 surprise you.
 
-## 2. Pick the Tokyo region
+## 2. Check the region
 
-Top right of the console, next to your name: choose **Asia Pacific (Tokyo)**.
+Top right of the console, next to your name, is the region the server will be created in.
 
-This matters. Binance and Bybit refuse connections from servers in the United States, and she depends
-on both.
+- **A project from the new AWS sign-up (Google or GitHub login)** has one fixed region, shown in
+  AWS Settings → your project → Additional info. Everything must be created there; other regions are refused.
+  This project's region is **Asia Pacific (Sydney)**.
+- **A classic AWS account** can pick any region: choose one outside the United States, such as Tokyo.
+
+The region matters because Binance and Bybit refuse connections from servers in the United States, and
+she depends on both. Step 5 tests this from the server before anything is installed.
 
 ## 3. Create the server
 
