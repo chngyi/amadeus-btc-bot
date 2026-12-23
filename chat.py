@@ -35,7 +35,9 @@ import market
 import news
 import paper_log as pl
 import report
+import traders
 import whales
+import whatchanged
 from config import (ANTHROPIC_API_KEY, BOT_NAME, CHAT_DAILY_TOKENS, CHAT_EFFORT, CHAT_MODEL, DISPLAY_TZ, FIXED_LEVERAGE,
                     HORIZON_H, REPORT_PATH, START_EQUITY)
 from signal_engine import compute_signal, format_signal, load_model
@@ -45,7 +47,7 @@ log = logging.getLogger("chat")
 MAX_ROUNDS = 3            # rounds of tool calls per question; after that she must answer with what she has
 MEMORY_TURNS = 6          # question/answer pairs remembered
 MEMORY_MIN = 120          # ...and forgotten after this long without a message (the market has moved on)
-TOOL_CHARS = 6000         # a reading longer than this is cut (none is, today)
+TOOL_CHARS = 8000         # a reading longer than this is cut (none is, today)
 TOOL_TIMEOUT = 90         # seconds for all of one round's readings
 MAX_TOKENS = 16000        # room for thinking plus a short answer; the answer itself is kept short by SYSTEM
 # Models that support retrying a declined request on another model server-side (not Haiku).
@@ -91,7 +93,7 @@ about 1,200 characters unless asked for more detail. Times are in {DISPLAY_TZ}. 
 person, warm but direct. Don't narrate which tools you called.
 
 You can't change settings or send pictures from here; point to the command instead: /signal (the full call with \
-levels, also opens a paper trade), /flow, /market, /news, /why, /whales, /hl, /heatmap (a picture), /wallet, /stats, \
+levels, also opens a paper trade), /flow, /market, /changes, /news, /why, /whales, /hl, /heatmap (a picture), /wallet, /stats, \
 /report, /alerts, /status, /chat off (back to keyword replies), /help."""
 
 
@@ -144,7 +146,11 @@ def t_traders() -> str:
         return "The Hyperliquid top-20 list isn't loaded yet (it downloads within a minute of starting). /hl fetches it now."
     if hl.state["polled"] is None:
         hl.poll()
-    return hl.status_text(pl.get_kv("hl", "on") == "on", _tz()) + "\n\n" + (hl.liq_line() or "")
+    return "\n\n".join(x for x in (hl.status_text(pl.get_kv("hl", "on") == "on", _tz()), traders.scorecard_text(_tz()), hl.liq_line()) if x)
+
+
+def t_changes() -> str:
+    return whatchanged.text(_tz())
 
 
 def t_whales() -> str:
@@ -208,7 +214,12 @@ TOOLS = [
           "paper trades have done by source and side, and how your volatility forecasts have scored against what happened."),
     _tool("get_top_traders", "The 20 most profitable Hyperliquid traders of the last 30 days: what each holds in BTC with entry "
           "and profit, the long/short split, their stock and commodity positions, where their BTC positions get liquidated, "
-          "and the wallets that copy them."),
+          "the wallets that copy them, and a scorecard: how long they have held this side, how often they changed side, how "
+          "their net position in BTC changed, and their hit rate next to always-short and always-long. Use the scorecard "
+          "whenever someone claims the top traders are right some percentage of the time."),
+    _tool("get_what_changed", "What changed since this time yesterday in positioning, funding, options, the top traders' "
+          "position and your own forecast, ranked by how unusual each change is against your hourly log, plus liquidations "
+          "over the last 24h against the day before. Use for 'what's new', 'what changed', 'anything different today'."),
     _tool("get_whales", "Whale watch: recent big market buying/selling bursts on Binance, BTC liquidations in the last hour, "
           "large order walls being tracked on seven exchanges, order-book depth and liquidity clusters, and how often reported "
           "walls were hit versus pulled."),
@@ -221,7 +232,7 @@ TOOLS = [
     _tool("get_alert_settings", "What you ping about by yourself, what you deliberately don't, and which switches are on or off."),
 ]
 RUN = {"get_call": t_call, "get_flow": t_flow, "get_market": t_market, "explain_move": t_why, "get_news": t_news,
-       "get_wallets": t_wallets, "get_top_traders": t_traders, "get_whales": t_whales, "get_liquidation_map": t_liqmap,
+       "get_wallets": t_wallets, "get_top_traders": t_traders, "get_what_changed": t_changes, "get_whales": t_whales, "get_liquidation_map": t_liqmap,
        "get_report_card": t_report, "get_backtest": t_backtest, "get_alert_settings": t_alerts}
 
 

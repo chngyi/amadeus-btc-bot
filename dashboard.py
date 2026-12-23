@@ -30,6 +30,8 @@ import liqmap
 import market
 import news
 import paper_log as pl
+import traders
+import whatchanged
 from config import BOT_NAME, DASH_BUCKET, DASH_REGION, DISPLAY_TZ, FIXED_LEVERAGE, HORIZON_H, ROOT, START_EQUITY
 from data import klines
 
@@ -42,7 +44,7 @@ PRICE_HOURS = 48          # price chart: 15-minute candles over this long
 LIQ_HIST_ROWS = 48        # hourly liquidation history shown
 SCORE_ROWS = 72           # volatility forecasts shown against what happened
 HEADLINES = 8
-VERSION = 1               # bump when the page needs a field the old snapshot lacks
+VERSION = 2               # bump when the page needs a field the old snapshot lacks
 DATA_MAX_AGE = 20         # seconds a browser or CloudFront may reuse data.json (the page asks every 20s)
 PAGE_MAX_AGE = 300        # ...and the page itself
 
@@ -196,6 +198,14 @@ def news_section() -> dict:
                        "direction": i["direction"], "category": i["category"]} for i in items]}
 
 
+def changed_section(now: datetime) -> dict:
+    """What changed since yesterday, ranked by how unusual (whatchanged.py)."""
+    w = whatchanged.build(now)
+    return {"px": w["px"], "px_then": w["px_then"], "days": w["days"], "fresh": w["fresh"], "liq": w["liq"],
+            "unusual": whatchanged.UNUSUAL, "steady": whatchanged.STEADY, "also_max": whatchanged.ALSO_MAX,
+            "items": [{"name": i["name"], "text": i["text"], "rank": i["rank"]} for i in w["items"]]}
+
+
 def market_section(m: dict) -> dict:
     """The wide snapshot, trimmed to what the page draws."""
     g = lambda k: m.get(k) or {}
@@ -236,6 +246,8 @@ def build(now: datetime | None = None) -> dict:
         "liq_history": _try("liquidation history", liq_history, errors) or [],
         "book": _try("order book", lambda: book_section(f), errors),
         "hlmap": _try("liquidation map", lambda: hlmap_section(now), errors),
+        "changed": _try("what changed", lambda: changed_section(now), errors),
+        "traders": _try("top traders", lambda: traders.section(now), errors),
         "wallets": _try("wallets", wallets_section, errors),
         "news": _try("news", news_section, errors),
         "market": _try("market", lambda: market_section(m), errors) if m else None,

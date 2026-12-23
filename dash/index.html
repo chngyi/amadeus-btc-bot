@@ -177,6 +177,37 @@ function hlMap(m) {
   return svg(W, H, s);
 }
 
+function exposureChart(series) {              // [t, net BTC, price, side] per logged hour: position on top, price below
+  const W = 760, L = 58, R = 10, T = 22, H1 = 150, GAP = 30, H2 = 80, B = 18, H = T + H1 + GAP + H2 + B, s = series;
+  if (s.length < 3) return `<p class="muted">Not enough history yet.</p>`;
+  const t0 = s[0][0], t1 = s[s.length - 1][0], x = scale(t0, t1, L, W - R);
+  const lo = Math.min(0, ...s.map((r) => r[1])), hi = Math.max(0, ...s.map((r) => r[1])), y = scale(lo, hi, T + H1, T);
+  const plo = Math.min(...s.map((r) => r[2])), phi = Math.max(...s.map((r) => r[2])), yp = scale(plo, phi, T + H1 + GAP + H2, T + H1 + GAP);
+  let g = "";
+  [lo, (lo + hi) / 2, hi].forEach((v) => { g += line(L, y(v), W - R, y(v)) + text(L - 5, y(v) + 3, (v < 0 ? "−" : "") + num(Math.abs(v)), "end"); });
+  g += line(L, y(0), W - R, y(0), "var(--ink)", 1.2) + text(L, 11, "net position, BTC (below the line = short)");
+  [plo, phi].forEach((v) => { g += line(L, yp(v), W - R, yp(v)) + text(L - 5, yp(v) + 3, num(v), "end"); });
+  g += text(L, T + H1 + GAP - 6, "BTC price");
+  // runs of consecutive hours: a gap in her log breaks the line instead of being drawn across
+  const runs = []; let cur = [];
+  s.forEach((r, i) => { if (i && r[0] - s[i - 1][0] > 3 * 3600) { runs.push(cur); cur = []; } cur.push(r); }); runs.push(cur);
+  runs.forEach((run) => {
+    const short = run.reduce((a, r) => a + r[1], 0) < 0, col = short ? "var(--short)" : "var(--long)";
+    if (run.length < 12) {   // a few scattered hours (she was often off before the server): dots, no line or fill
+      run.forEach((r) => { g += `<circle cx="${x(r[0]).toFixed(1)}" cy="${y(r[1]).toFixed(1)}" r="1.6" fill="${col}"/><circle cx="${x(r[0]).toFixed(1)}" cy="${yp(r[2]).toFixed(1)}" r="1.3" fill="var(--ink2)"/>`; });
+      return;
+    }
+    g += `<polygon fill="${col}" opacity="0.18" points="${x(run[0][0])},${y(0)} ${run.map((r) => `${x(r[0]).toFixed(1)},${y(r[1]).toFixed(1)}`).join(" ")} ${x(run[run.length - 1][0])},${y(0)}"/>`;
+    g += `<polyline fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" points="${run.map((r) => `${x(r[0]).toFixed(1)},${y(r[1]).toFixed(1)}`).join(" ")}"/>`;
+    g += `<polyline fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linejoin="round" points="${run.map((r) => `${x(r[0]).toFixed(1)},${yp(r[2]).toFixed(1)}`).join(" ")}"/>`;
+  });
+  const step = Math.max(1, Math.round(s.length / 180));
+  s.forEach((r, i) => { if (i % step) return; const w = Math.max(2, (W - R - L) / s.length * step);
+    g += `<rect x="${x(r[0]) - w / 2}" y="${T}" width="${w}" height="${H - T - B}" fill="transparent" data-tip="${esc(`${dhm(r[0] * 1000)}\nnet ${num(Math.abs(r[1]))} BTC ${r[1] < 0 ? "short" : "long"}\nBTC price ${num(r[2])}`)}"/>`; });
+  g += text(L, H - 4, dhm(t0 * 1000)) + text(W - R, H - 4, dhm(t1 * 1000), "end");
+  return svg(W, H, g);
+}
+
 const hbar = (label, long, short, max, extra = "") => `<div class="row"><span class="k">${esc(label)}</span>
   <span><span class="bar" style="background:none"><i class="l" style="width:${(long / max * 50).toFixed(1)}%" data-tip="${esc(label)}: ${usd(long)} of longs liquidated"></i><i class="s" style="width:${(short / max * 50).toFixed(1)}%" data-tip="${esc(label)}: ${usd(short)} of shorts liquidated"></i></span></span>
   <span class="v">${extra}${usd(long)} / ${usd(short)}</span></div>`;
@@ -217,6 +248,27 @@ function render() {
   if (mo) fc += `<div class="read"><b>Direction: ${mo.edge.long || mo.edge.short ? "an edge was found in the backtest" : "no edge"}.</b> Her up-or-down model scores ${mo.auc?.toFixed(2)} where 0.50 is a coin flip, so this board makes no claim about where price goes. What she can forecast is how much it will move.</div>`;
   g += card("c4", "Her forecast", fc, "volatility, not direction");
 
+  // what changed since yesterday: unusual changes lead, steady readings are only named
+  const ch = d.changed;
+  if (ch) {
+    let b = "";
+    if (!ch.items.length) b = `<p class="muted">She needs a full day of hourly log before she can say what changed.</p>`;
+    else {
+      const big = ch.items.filter((i) => i.text && i.rank != null && i.rank >= ch.unusual);
+      let mid = ch.items.filter((i) => i.text && (i.rank == null || (i.rank >= ch.steady && i.rank < ch.unusual)));
+      const rest = mid.slice(ch.also_max); mid = mid.slice(0, ch.also_max);
+      const steady = [...rest.map((i) => i.name), ...ch.items.filter((i) => !i.text || (i.rank != null && i.rank < ch.steady)).map((i) => i.name)];
+      if (ch.px && ch.px_then) b += `<p class="sub" style="margin-top:0">BTC ${num(ch.px_then)} → ${num(ch.px)} (${pct(ch.px / ch.px_then - 1)})</p>`;
+      if (big.length) b += `<p style="margin-bottom:0"><b>Moved more than usual</b></p><ul class="news">${big.map((i) => `<li>${esc(i.text)} <small>· ${i.rank >= 0.995 ? "the biggest daily change in her log" : `bigger than ${(i.rank * 100).toFixed(0)}% of the daily changes in her log`}</small></li>`).join("")}</ul>`;
+      if (mid.length) b += `<p style="margin-bottom:0"><b>${big.length ? "Also changed" : "Changed"}</b></p><ul class="news">${mid.map((i) => `<li>${esc(i.text)}</li>`).join("")}</ul>`;
+      if (!big.length && !mid.length) b += `<p>Nothing moved much: every reading is close to where it was yesterday.</p>`;
+      if (ch.liq) b += `<p>Liquidated in 24h on the exchanges she reads: longs ${usd(ch.liq.long)} / shorts ${usd(ch.liq.short)}${ch.liq.long_prev != null ? ` <span class="muted">(the day before: ${usd(ch.liq.long_prev)} / ${usd(ch.liq.short_prev)})</span>` : ""}.</p>`;
+      if (steady.length) b += `<p class="note">Little or no change: ${esc(steady.join(", "))}.</p>`;
+      if (!ch.fresh) b += `<div class="warn">Her newest log entry is over two hours old.</div>`;
+    }
+    g += card("c12", "What changed since yesterday", b, `ranked against ${Math.round(ch.days)} days of her hourly log, so "unusual" means unusual lately`);
+  }
+
   // who is driving
   const fl = d.flow;
   if (fl) {
@@ -249,6 +301,24 @@ function render() {
   g += card("c5", "Where positions get liquidated", !hm_ ? `<p class="muted">Not available.</p>` : !hm_.ready ? `<p class="muted">${esc(hm_.note)}</p>` :
     LEG.replace("longs · buying · up", "longs (below price)").replace("shorts · selling · down", "shorts (above price)") + hlMap(hm_) +
     `<p class="note">Real liquidation prices of the ${num(hm_.n_read)} biggest Hyperliquid accounts (${hm_.n_btc} hold BTC: ${usd(hm_.usd.long)} long, ${usd(hm_.usd.short)} short). One exchange only, and a small slice of the market. Not an estimate.</p>`, "Hyperliquid, real positions");
+
+  // top traders: their position in BTC over time, and an honest reading of "how often are they right"
+  const tr = d.traders;
+  if (tr && tr.scorecard) {
+    const s = tr.scorecard, c = tr.changes;
+    let b = `<div class="tiles">${tile(num(Math.abs(c.net_btc)) + " BTC", `net ${c.net_btc < 0 ? "short" : "long"} now`, `${c.n_short} short · ${c.n_long} long${c.avg_x != null ? ` · ${c.avg_x.toFixed(1)}x their accounts` : ""}`)}
+      ${tile(c.d24 == null ? "—" : (c.d24 > 0 ? "+" : "−") + num(Math.abs(c.d24)) + " BTC", "change in 24 hours", c.pct != null ? `bigger than ${(c.pct * 100).toFixed(0)}% of the days she has logged` : "")}
+      ${tile(s.flips, `time${s.flips === 1 ? "" : "s"} they changed side`, s.since ? `${s.run_side < 0 ? "short" : "long"} since ${tfmt(s.since, { day: "numeric", month: "short" })} · BTC ${pct(s.move_since, 0)} since` : "")}</div>`;
+    b += `<div style="margin-top:10px">${exposureChart(tr.series)}</div>`;
+    const hits = Object.entries(s.hits || {});
+    if (hits.length) {
+      b += `<table style="margin-top:8px"><tr><th>"were they right?" · share of hours BTC then moved their way</th><th class="n">the top 20</th><th class="n">always short</th><th class="n">always long</th></tr>`;
+      hits.forEach(([h, v]) => { b += `<tr><td>over the next ${h === "24" ? "day" : h / 24 + " days"} <span class="muted">(${num(v.n)} hours)</span></td><td class="n">${(v.hit * 100).toFixed(0)}%</td><td class="n">${(v.always_short * 100).toFixed(0)}%</td><td class="n">${(v.always_long * 100).toFixed(0)}%</td></tr>`; });
+      b += `</table><div class="read">Read the three columns together. ${s.flips === 0 ? "They have not changed side once, so their score is the same as always betting that way: one decision counted hour after hour, not hundreds of calls." : `They have changed side ${s.flips} time${s.flips === 1 ? "" : "s"}, so only that many decisions stand behind these percentages.`} The list is also picked by last month's profit, so in a falling market it is the shorts by construction. What would show skill is changing side before the market does.</div>`;
+    }
+    b += `<p class="note">The 20 most profitable Hyperliquid traders of the last 30 days (${s.seen} different traders have been in the list). Counted in BTC, because a short shrinks in dollars when price falls even if nobody closes anything. From her hourly log: ${num(s.hours)} hours since ${tfmt(s.start, { day: "numeric", month: "short" })}, ${(s.coverage * 100).toFixed(0)}% of the hours; gaps are left blank.</p>`;
+    g += card("c12", "Top traders", b, "Hyperliquid top 20, BTC only");
+  }
 
   // positioning
   if (d.market) {

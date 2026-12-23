@@ -41,6 +41,12 @@ FEEDS = {
     "Federal Reserve": "https://www.federalreserve.gov/feeds/press_all.xml",
 }
 
+# Some sites refuse a server that calls itself a browser but accept a feed reader (from the AWS server CoinDesk
+# answered 429 to every "Mozilla/..." name and 200 to feedparser's own, 2026-12-23), so each feed is tried as a
+# feed reader first, then with the browser-like name, then from a mirror if it has one.
+FEED_AGENTS = ("feedparser/6.0 +https://github.com/kurtmckee/feedparser/", "Mozilla/5.0 (amadeus-bot)")
+FEED_MIRRORS = {"CoinDesk": "https://feeds.feedburner.com/CoinDesk"}
+
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 
 SCHEMA = """
@@ -227,6 +233,20 @@ def _hid(title: str) -> str:
     return hashlib.sha1(norm.encode()).hexdigest()[:12]
 
 
+def _get_feed(source: str, url: str) -> bytes:
+    """The feed's bytes, trying each name and then the mirror. Raises the first error if nothing works."""
+    first = None
+    for u in [url] + ([FEED_MIRRORS[source]] if source in FEED_MIRRORS else []):
+        for agent in FEED_AGENTS:
+            try:
+                resp = requests.get(u, timeout=15, headers={"User-Agent": agent})
+                resp.raise_for_status()
+                return resp.content
+            except Exception as e:
+                first = first or e
+    raise first
+
+
 def fetch_headlines(max_age_h: int = 24, feeds: dict | None = None, per_feed: int = 60) -> list[dict]:
     import feedparser
 
@@ -234,9 +254,7 @@ def fetch_headlines(max_age_h: int = 24, feeds: dict | None = None, per_feed: in
     out, seen = [], set()
     for source, url in (feeds or FEEDS).items():
         try:
-            resp = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0 (amadeus-bot)"})
-            resp.raise_for_status()
-            feed = feedparser.parse(resp.content)
+            feed = feedparser.parse(_get_feed(source, url))
         except Exception as e:
             print(f"  [news] {source} failed: {e}")
             continue

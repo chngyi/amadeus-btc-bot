@@ -317,6 +317,44 @@ def resolve_vol(fetch_5m) -> int:
     return done
 
 
+SURPRISE_SCHEMA = """CREATE TABLE IF NOT EXISTS surprises (
+    t TEXT, made TEXT, range_med REAL, range_hi REAL, realised REAL, price_then REAL, price_now REAL)"""
+
+
+def vol_surprise(fetch_5m, now: datetime | None = None) -> dict | None:
+    """Has BTC already moved more than the top of her 80% band for a forecast that is still running?
+    Looks at every forecast made in the last HORIZON_H hours and returns the one overshot the most
+    (realised high-low range since it was made / the band's top), or None. Same range definition as
+    resolve_vol. By construction about 1 forecast in 10 ends above its band."""
+    now = now or datetime.now(timezone.utc)
+    with _db() as con:
+        rows = con.execute("SELECT created_utc, price, range_med, range_hi FROM vol_forecasts"
+                           " WHERE expires_utc > ? AND range_hi IS NOT NULL ORDER BY created_utc", (now.isoformat(),)).fetchall()
+    rows = [(datetime.fromisoformat(c), p, m, h) for c, p, m, h in rows if datetime.fromisoformat(c) < now]
+    if not rows:
+        return None
+    bars = fetch_5m(rows[0][0])
+    best = None
+    for t0, price, med, hi in rows:
+        w = bars[bars.index > pd.Timestamp(t0)]
+        if not len(w):
+            continue
+        realised = float(np.log(w["high"].max() / w["low"].min()) * 100)
+        if realised > hi and (best is None or realised / hi > best["realised"] / best["range_hi"]):
+            best = {"made": t0, "price_then": float(price), "range_med": float(med), "range_hi": float(hi), "realised": realised,
+                    "high": float(w["high"].max()), "low": float(w["low"].min()), "price_now": float(w["close"].iloc[-1]),
+                    "mins": int((now - t0).total_seconds() // 60)}
+    return best
+
+
+def log_surprise(s: dict, now: datetime | None = None) -> None:
+    with _db() as con:
+        con.execute(SURPRISE_SCHEMA)
+        con.execute("INSERT INTO surprises VALUES (?,?,?,?,?,?,?)",
+                    ((now or datetime.now(timezone.utc)).isoformat(), s["made"].isoformat(), s["range_med"], s["range_hi"],
+                     s["realised"], s["price_then"], s["price_now"]))
+
+
 def trades_df() -> pd.DataFrame:
     with _db() as con:
         return pd.read_sql_query("SELECT * FROM trades ORDER BY id", con)

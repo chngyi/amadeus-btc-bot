@@ -29,6 +29,8 @@ import news
 import paper_log as pl
 import report
 import requests
+import traders
+import whatchanged
 
 import whales
 from config import (ALLOWED_CHAT_ID, ANTHROPIC_API_KEY, BOT_NAME, BRIEF_HOUR, DASHBOARD, DISPLAY_TZ, FEE_ROUND_TRIP, FIXED_LEVERAGE, HORIZON_H,
@@ -54,6 +56,7 @@ MAP_PATTERN = re.compile(r"\b(heat ?map|liq\w* ?map)\b", re.I)
 MARKET_PATTERN = re.compile(r"\b(market (snapshot|overview|update|brief\w*)|snapshot|briefing|positioning|open interest|funding"
                             r"|options?|implied vol\w*|skew|max pain|(key|price) levels|support|resistance|coinbase premium"
                             r"|stablecoins?|dominance)\b", re.I)
+CHANGES_PATTERN = re.compile(r"\b(what(?:'s| has| is)? (changed|new|different)|since yesterday|overnight)\b", re.I)
 REPORT_PATTERN = re.compile(r"\b(report card|weekly (report|summary|review)|how (did|have) you (do|done))\b", re.I)
 HL_PATTERN = re.compile(r"\b(hyperliquid|hl|top (traders?|wallets?|20)|smart money|copy ?(trad\w*|wallet))\b", re.I)
 WALLET_PATTERN = re.compile(r"\b(wallet|balance|money (left|do you have)|how much (money|cash|have you))\b", re.I)
@@ -181,6 +184,7 @@ HELP = (f"I'm {BOT_NAME}. I tell you how much BTC is likely to move in the next 
         "/breaking on|off - pings on major breaking news\n"
         "/whales - whale watch (Binance buying/selling bursts + liquidations, order walls on 7 exchanges); "
         "/whales on|off\n"
+        "/changes - what changed since yesterday in positioning, funding, options and the top traders, most unusual first\n"
         "/hl - the Hyperliquid top 20 traders: what they hold, and the three wallets that copy them; /hl on|off\n"
         "/heatmap - a picture of where the 1,000 biggest Hyperliquid accounts' BTC positions get liquidated\n"
         "/flow (or \"will it keep falling?\", \"who's selling?\") - the move happening now: is it futures or spot, "
@@ -264,7 +268,8 @@ def _news_scorer_status(now: datetime) -> str:
 
 JOB_LABELS = {"hourly_scan": "Hourly scan", "resolve_job": "Trade/forecast checker", "news_job": "News reader",
               "whale_job": "Whale watch", "hl_job": "Hyperliquid watch", "hl_refresh_job": "Hyperliquid leaderboard", "liqmap_job": "Liquidation map",
-              "market_job": "Market snapshot log", "brief_job": "Daily briefing / weekly report"}
+              "market_job": "Market snapshot log", "brief_job": "Daily briefing / weekly report",
+              "surprise_job": "Bigger-than-forecast check"}
 if HEARTBEAT_URL:
     JOB_LABELS["heartbeat_job"] = "Heartbeat"
 if DASHBOARD:
@@ -367,6 +372,9 @@ def alerts_text() -> str:
              f"[{onoff(pl.get_kv('hl', 'on') == 'on')}]",
              f"📊 Daily market briefing - /market once a day, the first time I'm running after {BRIEF_HOUR:02d}:00, "
              f"and my report card once a week. Description, not a signal. [{onoff(pl.get_kv('brief', 'on') == 'on')}]",
+             f"⚡ Bigger move than I forecast - when BTC has already ranged past the top of my 80% band for a forecast that is "
+             f"still running (about 1 forecast in 10 ends that way). At most one every {SURPRISE_COOLDOWN_H}h. It marks an "
+             f"unusual stretch, not a direction. [{onoff(alerts)}]",
              "⚠ If my hourly scan keeps failing. [always on]", ""]
     try:
         art = model()
@@ -538,6 +546,8 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await cmd_flow(update, ctx)
     elif WHALE_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
         await cmd_whales(update, ctx)
+    elif CHANGES_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
+        await cmd_changes(update, ctx)
     elif REPORT_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
         await cmd_report(update, ctx)
     elif MARKET_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
@@ -560,6 +570,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 REGIME_RANK = {"CALM": 0, "NORMAL": 1, "ELEVATED": 2, "HIGH": 3}
 VOL_PING_COOLDOWN_H = 3
+SURPRISE_COOLDOWN_H = HORIZON_H   # one "bigger than forecast" ping per forecast window
 
 
 async def _send(ctx, text: str):
@@ -910,7 +921,11 @@ async def brief_job(ctx: ContextTypes.DEFAULT_TYPE):
             snap = await asyncio.to_thread(market.collect)
             if not snap["px"]:
                 raise RuntimeError("no price: " + "; ".join(sorted(set(snap["errors"].values())))[:200])
-            await _send(ctx, market.text(snap, tz, title="Daily briefing"))
+            # What changed leads; where things stand follows. One message if it fits, otherwise two.
+            changed = await asyncio.to_thread(whatchanged.text, tz)
+            board = market.text(snap, tz, title="Daily briefing")
+            for part in ([changed + "\n\n" + board] if len(changed) + len(board) + 2 <= 4000 else [changed, board]):
+                await _send(ctx, part)
             pl.set_kv("brief_day", f"{local:%Y-%m-%d}")
         week = f"{local:%G-W%V}"   # ISO week, starts Monday
         if (local.weekday(), local.hour) >= (0, BRIEF_HOUR) and pl.get_kv("report_week") != week:
@@ -920,6 +935,52 @@ async def brief_job(ctx: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         if _job_failed("brief_job", e) == 1:
             log.warning("briefing failed: %s", e)
+
+
+async def cmd_changes(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await guard(update):
+        return
+    try:
+        await update.effective_message.reply_text((await asyncio.to_thread(whatchanged.text, ZoneInfo(DISPLAY_TZ)))[:4096])
+    except Exception as e:
+        log.exception("what-changed failed")
+        await update.effective_message.reply_text(f"Couldn't work out what changed: {e}")
+
+
+def _surprise_text(s: dict) -> str:
+    h, m = divmod(s["mins"], 60)
+    since = f"{h}h{m:02d}" if h else f"{m} min"
+    chg = s["price_now"] / s["price_then"] - 1
+    return (f"⚡ {BOT_NAME}: a bigger move than I forecast. In the {since} since my "
+            f"{s['made'].astimezone(ZoneInfo(DISPLAY_TZ)):%H:%M} forecast BTC has ranged {s['realised']:.1f}% "
+            f"(high {s['high']:,.0f}, low {s['low']:,.0f}). I expected about {s['range_med']:.1f}% over {HORIZON_H}h, and the top "
+            f"of my 80% band was {s['range_hi']:.1f}%.\n"
+            f"Now {s['price_now']:,.0f}, {chg:+.1%} from where it was then.\n"
+            "About 1 forecast in 10 gets overshot like this, so it marks an unusual stretch, not a direction. "
+            "/flow shows who is driving it; /why looks for a cause.")
+
+
+async def surprise_job(ctx: ContextTypes.DEFAULT_TYPE):
+    """Every 5 min: has BTC already moved past the top of the band of a forecast that is still running?
+    Logged once per SURPRISE_COOLDOWN_H whether or not pings are on (table `surprises`); pinged if alerts are on."""
+    try:
+        now = datetime.now(timezone.utc)
+        last = pl.get_kv("surprise_t")
+        if last and now - datetime.fromisoformat(last) < timedelta(hours=SURPRISE_COOLDOWN_H):
+            _job_ok("surprise_job")
+            return
+        s = await asyncio.to_thread(pl.vol_surprise, btc_5m_since, now)
+        _job_ok("surprise_job")
+    except Exception as e:
+        if _job_failed("surprise_job", e) == 1:
+            log.warning("surprise check failed: %s", e)
+        return
+    if not s:
+        return
+    pl.set_kv("surprise_t", now.isoformat())
+    pl.log_surprise(s, now)
+    if pl.get_kv("alerts", "on") == "on":
+        await _send(ctx, _surprise_text(s))
 
 
 async def dash_job(ctx: ContextTypes.DEFAULT_TYPE):
@@ -965,9 +1026,16 @@ async def cmd_hl(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await msg.edit_text(text, disable_web_page_preview=True)
     else:
         await update.effective_message.reply_text(text, disable_web_page_preview=True)
-    liqs = hl.liq_line()   # its own message: the list above is already close to Telegram's 4096 limit
-    if liqs:
-        await update.effective_message.reply_text(liqs)
+    # A second message (the list above is already close to Telegram's 4096 limit): how to read their record, then
+    # where they get liquidated.
+    try:
+        card = await asyncio.to_thread(traders.scorecard_text, ZoneInfo(DISPLAY_TZ))
+    except Exception as e:
+        log.warning("top-trader scorecard failed: %s", e)
+        card = ""
+    second = "\n\n".join(x for x in (card, hl.liq_line()) if x)
+    if second:
+        await update.effective_message.reply_text(second[:4096])
 
 
 async def news_job(ctx: ContextTypes.DEFAULT_TYPE):
@@ -1019,6 +1087,7 @@ async def on_startup(app: Application):
     app.job_queue.run_repeating(brief_job, interval=600, first=120)
     if HEARTBEAT_URL:
         app.job_queue.run_repeating(heartbeat_job, interval=60, first=5)
+    app.job_queue.run_repeating(surprise_job, interval=300, first=75)
     if DASHBOARD:   # 20s after the minute: after the whale job's book reading, before the Hyperliquid poll
         app.job_queue.run_repeating(dash_job, interval=60, first=(nxt_min - now).total_seconds() + 15)
     try:
@@ -1061,6 +1130,7 @@ def main():
     app.add_handler(CommandHandler(["flow", "tape", "orderflow"], cmd_flow))
     app.add_handler(CommandHandler(["market", "snapshot", "brief"], cmd_market))
     app.add_handler(CommandHandler("report", cmd_report))
+    app.add_handler(CommandHandler(["changes", "changed"], cmd_changes))
     app.add_handler(CommandHandler("retrain", cmd_retrain))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     log.info("%s running. Ctrl+C to stop.", BOT_NAME)
