@@ -519,8 +519,16 @@ def _log_events(events: list[dict]) -> None:
 # --------------------------------------------------------------------------
 
 def _m(usd: float) -> str:
+    """Dollars in the largest unit that keeps the number readable: $1.25B, $7.1M, $750k, $320.
+    (Everything used to be in millions, so anything under $50k showed as "$0.0M".)"""
     usd = abs(usd)
-    return f"${usd / 1e9:,.2f}B" if usd >= 1e9 else f"${usd / 1e6:,.1f}M"
+    if usd >= 1e9:
+        return f"${usd / 1e9:,.2f}B"
+    if usd >= 999_500:      # rounds to $1,000k: say $1.0M
+        return f"${usd / 1e6:,.1f}M"
+    if usd >= 999.5:
+        return f"${usd / 1e3:,.0f}k"
+    return f"${usd:,.0f}"
 
 
 def _px(x: float) -> str:

@@ -461,7 +461,13 @@ def _log_events(events: list[dict], price: float) -> None:
 # --------------------------------------------------------------------------
 
 def _m(usd: float) -> str:
-    return f"${abs(usd) / 1e6:,.1f}M"
+    """$7.1M, $750k, $320 - never "$0.0M" for an amount under a million."""
+    usd = abs(usd)
+    if usd >= 999_500:
+        return f"${usd / 1e6:,.1f}M"
+    if usd >= 999.5:
+        return f"${usd / 1e3:,.0f}k"
+    return f"${usd:,.0f}"
 
 
 def format_event(ev: dict, name: str, tz) -> str:
