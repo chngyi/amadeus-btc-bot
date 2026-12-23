@@ -137,7 +137,7 @@ def t_news() -> str:
 
 
 def t_wallets() -> str:
-    return "\n\n".join([pl.wallet_text(), hl.mirror_text(), pl.wallet_text("copy"), pl.wallet_text("follow"),
+    return "\n\n".join([pl.wallet_text(), hl.mirror_text(), pl.wallet_text("follow"), hl.COPY_LESSON,
                         pl.stats_text(), pl.vol_stats_text(), pl.open_text()])
 
 
@@ -210,7 +210,7 @@ TOOLS = [
           ["hours", "side"]),
     _tool("get_news", "Recent headlines that matter for BTC with their rated impact and direction, the overall news backdrop, "
           "and upcoming high-impact US data releases."),
-    _tool("get_wallets", "Your four paper wallets (your own calls, copy, follow, mirror) with balances and open trades, how your "
+    _tool("get_wallets", "Your three paper wallets (your own calls, follow, mirror) with balances and open trades, why the copy wallet was retired, how your "
           "paper trades have done by source and side, and how your volatility forecasts have scored against what happened."),
     _tool("get_top_traders", "The 20 most profitable Hyperliquid traders of the last 30 days: what each holds in BTC with entry "
           "and profit, the long/short split, their stock and commodity positions, where their BTC positions get liquidated, "

@@ -86,30 +86,34 @@ def set_kv(k: str, v: str) -> None:
 
 
 # Wallets that race each other on the same trade mechanics (entry, stops, 4h, leverage, fees):
-# Amadeus's own calls; 'copy' takes the Hyperliquid top 20's BTC majority every hour; 'follow'
-# goes with a top trader's fresh big BTC entry. (The proportional mirror wallet holds positions
-# instead of 4h trades, so it lives in hyperliquid.py.)
-BOOKS = {"amadeus": ("wallet_since", "wallet_start"), "copy": ("copy_wallet_since", "copy_wallet_start"),
-         "follow": ("follow_wallet_since", "follow_wallet_start")}
-TITLES = {"amadeus": "💰 Amadeus's wallet", "copy": "🐳 Copy wallet (HL top 20 majority)",
-          "follow": "🐳 Follow wallet (HL fresh entries)"}
+# Amadeus's own calls and 'follow', which goes with a top trader's fresh big BTC entry.
+# (The proportional mirror wallet holds positions instead of 4h trades, so it lives in hyperliquid.py.)
+BOOKS = {"amadeus": ("wallet_since", "wallet_start"), "follow": ("follow_wallet_since", "follow_wallet_start")}
+TITLES = {"amadeus": "💰 Amadeus's wallet", "follow": "🐳 Follow wallet (HL fresh entries)"}
+# Retired books take no new trades and have no wallet, but their old trades stay in the log (and in
+# /stats) and must never be counted as Amadeus's own. 'copy' took the Hyperliquid top 20's BTC majority
+# every hour as a 4h trade; retired 2026-12-23 after it went broke (see hyperliquid.COPY_LESSON).
+RETIRED = ("copy",)
 
 
 def book_of(source: str) -> str:
-    return source if source in BOOKS else "amadeus"
+    return source if source in BOOKS or source in RETIRED else "amadeus"
 
 
 def _book_sql(book: str) -> tuple[str, tuple]:
     """WHERE clause selecting one book's trades (Amadeus's = every source that isn't another book)."""
     if book == "amadeus":
-        others = [b for b in BOOKS if b != "amadeus"]
+        others = [b for b in (*BOOKS, *RETIRED) if b != "amadeus"]
         return f"source NOT IN ({','.join('?' * len(others))})", tuple(others)
     return "source = ?", (book,)
 
 
 def log_signal(s: dict, source: str) -> int | None:
     """Record a LONG/SHORT call. Skips duplicates (same direction already open in the same book).
-    If that book's wallet is free (no wallet trade open, not broke) it goes all-in on this one."""
+    If that book's wallet is free (no wallet trade open, not broke) it goes all-in on this one.
+    A retired book logs nothing."""
+    if source in RETIRED:
+        return None
     tid = _insert_trade(s, source)
     if tid:
         w = wallet(book_of(source))
@@ -266,9 +270,6 @@ def wallet_text(book: str = "amadeus") -> str:
     elif book == "follow":
         lines.append(f"Waiting for a top-20 trader to open or add a big BTC position. All-in at {lev:g}x, "
                      "same stops and fees as mine.")
-    elif book == "copy":
-        lines.append(f"Waiting for 60%+ of the top 20's BTC holders to agree (checked hourly). All-in at {lev:g}x, "
-                     "same stops and fees as mine.")
     else:
         lines.append(f"Waiting for the next lean. She goes all-in at {lev:g}x: liquidation "
                      f"{(1 / lev - MAINT_MARGIN) * 100:.1f}% away, fees {lev * FEE_ROUND_TRIP * 100:.1f}% "
@@ -386,7 +387,8 @@ def stats_text() -> str:
     lines.append(block("Auto (hourly)", done[done["source"] == "auto"]))
     lines.append(block("Alerts (pings)", done[done["source"] == "alert"]))
     lines.append(block("Asked", done[done["source"] == "asked"]))
-    lines.append(block("Copy (HL top 20)", copy))
+    if len(copy):
+        lines.append(block("Copy (HL top 20, retired)", copy))
     lines.append(block("Follow (HL fresh entries)", follow))
     if "news_score" in done and done["news_score"].notna().any():
         dirn = done["decision"].map({"LONG": 1, "SHORT": -1})

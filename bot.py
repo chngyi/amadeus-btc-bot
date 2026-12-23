@@ -185,13 +185,13 @@ HELP = (f"I'm {BOT_NAME}. I tell you how much BTC is likely to move in the next 
         "/whales - whale watch (Binance buying/selling bursts + liquidations, order walls on 7 exchanges); "
         "/whales on|off\n"
         "/changes - what changed since yesterday in positioning, funding, options and the top traders, most unusual first\n"
-        "/hl - the Hyperliquid top 20 traders: what they hold, and the three wallets that copy them; /hl on|off\n"
+        "/hl - the Hyperliquid top 20 traders: what they hold, and the two wallets that copy them; /hl on|off\n"
         "/heatmap - a picture of where the 1,000 biggest Hyperliquid accounts' BTC positions get liquidated\n"
         "/flow (or \"will it keep falling?\", \"who's selling?\") - the move happening now: is it futures or spot, "
         "forced liquidations or by choice, and is a level being defended\n"
         "/market - the wider picture: futures positioning and funding, what options price in, liquidations, "
         "key levels, what's coming up. I send it once a day too; /market on|off\n"
-        "/report - my weekly report card: uptime, forecast accuracy, the four wallets\n"
+        "/report - my weekly report card: uptime, forecast accuracy, the three wallets\n"
         "/model - how the model did in its backtest\n"
         "/retrain - refresh the model with the latest data (~2-5 min)\n\n"
         "Every hour I quietly paper-trade my direction lean and log my volatility forecast, "
@@ -250,7 +250,7 @@ async def cmd_wallet(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 def _all_wallets_text() -> str:
-    return "\n\n".join([pl.wallet_text(), hl.mirror_text(), pl.wallet_text("copy"), pl.wallet_text("follow")])
+    return "\n\n".join([pl.wallet_text(), hl.mirror_text(), pl.wallet_text("follow")])
 
 
 def _news_scorer_status(now: datetime) -> str:
@@ -368,7 +368,7 @@ def alerts_text() -> str:
              f"stock/commodity futures), or adds "
              f"or cuts a big piece of one. "
              f"Also when the mirror wallet switches between long, short and flat. "
-             f"Context, not a signal: copying them is being tested by three paper wallets. "
+             f"Context, not a signal: copying them is being tested by two paper wallets. "
              f"[{onoff(pl.get_kv('hl', 'on') == 'on')}]",
              f"📊 Daily market briefing - /market once a day, the first time I'm running after {BRIEF_HOUR:02d}:00, "
              f"and my report card once a week. Description, not a signal. [{onoff(pl.get_kv('brief', 'on') == 'on')}]",
@@ -606,14 +606,6 @@ def _vol_ping(s: dict, now: datetime) -> str | None:
     return None
 
 
-def _copy_signal(s: dict, c: dict) -> dict:
-    """Amadeus's call with the direction swapped for the top 20's majority: same price, time,
-    stops and targets for that side, so the only difference between the wallets is who picked the side."""
-    holders = c["long"] + c["short"]
-    return {**s, "decision": c["side"], "strength": "copy", "p_up": c["long"] / holders,
-            "levels": s["both_levels"][c["side"]], "news": None}
-
-
 async def hourly_scan(ctx: ContextTypes.DEFAULT_TYPE):
     try:
         s = await asyncio.to_thread(compute_signal, model())
@@ -651,15 +643,7 @@ async def hourly_scan(ctx: ContextTypes.DEFAULT_TYPE):
     if tid:
         log.info("paper trade #%s opened (%s %s)", tid, s["decision"], s["strength"])
 
-    # 2b) The copy wallet: the Hyperliquid top 20's BTC majority, same stops/leverage/fees as mine.
-    try:
-        c = await asyncio.to_thread(hl.fresh_consensus)
-        if c["side"]:
-            cid = pl.log_signal(_copy_signal(s, c), "copy")
-            if cid:
-                log.info("copy trade #%s opened (%s, %d long / %d short)", cid, c["side"], c["long"], c["short"])
-    except Exception:
-        log.exception("copy trade failed")
+    # (The copy wallet - the top 20's majority side as a 4h trade - was retired on 2026-12-23: hl.COPY_LESSON.)
 
     if _job_ok("hourly_scan") >= SCAN_FAIL_PING:
         await _send(ctx, f"✅ {BOT_NAME}: hourly scan is working again.")

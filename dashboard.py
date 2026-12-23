@@ -165,7 +165,8 @@ def hlmap_section(now: datetime) -> dict:
 
 def wallets_section() -> dict:
     out = {"start": START_EQUITY, "leverage": FIXED_LEVERAGE, "books": {}}
-    names = {"amadeus": "Her own calls", "copy": "Copy (top-20 majority)", "follow": "Follow (fresh entries)"}
+    names = {"amadeus": "Her own calls", "follow": "Follow (fresh entries)"}
+    out["retired"] = hl.COPY_LESSON.replace("🪦 ", "")
     for book, name in names.items():
         w = pl.wallet(book)
         done = w["done"]

@@ -6,14 +6,14 @@ are public (Binance only shows sizes, never who). Each day the 20 accounts with 
 profit (after filters) become the list; every minute their positions are polled.
 
 Nothing here is backtested: the leaderboard only shows today's rankings, so "do last month's
-winners keep winning?" has no history to test against. Three paper wallets test it forward,
+winners keep winning?" has no history to test against. Two paper wallets test it forward,
 each rule fixed up front (don't tune them on their results):
 - mirror (here, kv `hl_mirror`): holds the top 20's average BTC exposure right now (each
   trader's BTC position / their account, flat = 0), rebalancing when it moves 25%+;
-- copy (paper_log source 'copy'): every hour, the top 20's BTC majority as a 4h trade;
-- follow (source 'follow'): a 4h trade with a top trader's fresh big BTC open/add.
-Copy and follow use the same entry, stops, leverage and fees as Amadeus's own lean, so only
-the choice of side differs. None of it ever changes the model's call (CLAUDE.md rules 3 and 4).
+- follow (paper_log source 'follow'): a 4h trade with a top trader's fresh big BTC open/add,
+  with the same entry, stops, leverage and fees as Amadeus's own lean, so only the side differs.
+A third, 'copy' (their majority side every hour as a 4h trade), was retired on 2026-12-23:
+see COPY_LESSON. None of it ever changes the model's call (CLAUDE.md rules 3 and 4).
 Daily leaderboard snapshots (hl_snapshots) and hourly BTC positions (hl_positions) build the
 history for a proper test later.
 """
@@ -37,6 +37,13 @@ LEADERBOARD_URL = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard"   # ~
 EXPLORER = "https://app.hyperliquid.xyz/explorer/address/"
 MAX_TURNOVER = 100        # 30-day volume / account value above this = market maker, kept off the list
 MIN_POS_USD = 100_000    # a BTC position smaller than this counts as flat for the consensus
+# The copy wallet's one verdict, kept where the wallet used to be shown. Numbers from her own log on
+# 2026-12-23; the margin facts from the top 20's live positions that day (13 of 15 BTC holders on cross
+# margin; BTC position / account: median 2.8x over the whole log, 3.5x that day, never 40x).
+COPY_LESSON = ("🪦 Copy wallet, retired 23 Dec 2026: it took their majority side every hour as a 4h trade at 40x. "
+               "181 trades, all short while BTC fell 41%, and it still lost its whole $1,000. The lesson: they hold "
+               "about 3x their account on cross margin and sit through the bounces; the same side at 40x with a "
+               "4h stop gets shaken out. Right side, wrong size and patience - copying a side is not copying a trade.")
 CONSENSUS_SHARE = 0.6     # the copy wallet trades only if 60%+ of the traders holding BTC agree...
 CONSENSUS_MIN = 3         # ...and at least this many hold BTC at all
 STALE_MIN = 10            # positions older than this aren't used for a call or a copy trade
@@ -620,7 +627,7 @@ def format_event(ev: dict, name: str) -> str:
                      "market doesn't, so off-hours prices are thin and can jump - and a big short may be a hedge on "
                      "shares held elsewhere.")
     else:
-        lines.append("Copying them isn't a proven edge - three paper wallets are testing it (/hl).")
+        lines.append("Copying them isn't a proven edge - two paper wallets are testing it (/hl).")
     lines.append(EXPLORER + ev["addr"])
     return "\n".join(lines)
 
@@ -645,8 +652,7 @@ def call_section(c: dict, model_dir: str) -> str:
     if c.get("stale"):
         lines.append("  ⚠ Couldn't read fresh positions - not used.")
     elif c["side"] is None:
-        lines.append(f"  No clear majority (needs {CONSENSUS_SHARE:.0%}+ of {CONSENSUS_MIN}+ holders), "
-                     "so the copy wallet sits this hour out.")
+        lines.append(f"  No clear majority (needs {CONSENSUS_SHARE:.0%}+ of {CONSENSUS_MIN}+ holders).")
     elif model_dir in ("LONG", "SHORT"):
         if c["side"] == model_dir:
             lines.append(f"  They agree with my lean ({model_dir}). Two unproven signals agreeing still isn't an edge.")
@@ -661,14 +667,14 @@ def call_section(c: dict, model_dir: str) -> str:
 
 
 def wallets_line() -> str:
-    """'Wallets: mine $980 · copy $1,040 (3) · follow $1,000 (0) · mirror $1,012' - the race in one line."""
+    """'Wallets: mine $980 · follow $1,000 (0) · mirror $1,012' - the race in one line."""
     parts = []
-    for b, name in (("amadeus", "mine"), ("copy", "copy"), ("follow", "follow")):
+    for b, name in (("amadeus", "mine"), ("follow", "follow")):
         w = pl.wallet(b)
         parts.append(f"{name} ${w['balance']:,.0f}" + (f" ({len(w['done'])})" if b != "amadeus" else ""))
     st = mirror_state()
     parts.append(f"mirror ${st['eq']:,.0f}" if st else "mirror -")
-    n = min(len(pl.wallet(b)["done"]) for b in ("copy", "follow"))
+    n = len(pl.wallet("follow")["done"])
     return "Wallets: " + " · ".join(parts) + (" - too few trades to judge yet (aim for 50+)" if n < 50 else "")
 
 
@@ -766,9 +772,8 @@ def status_text(on: bool, tz) -> str:
     if state["errors"]:
         lines.append(f"⚠ {len(state['errors'])} didn't answer the last check.")
     lines.append("")
-    lines += [mirror_text(), "", pl.wallet_text("copy"), "", pl.wallet_text("follow")]
-    lines += ["", "Three ways of copying them, racing my own wallet: mirror = hold their average exposure now; "
-                  "copy = their majority side every hour; follow = go with a fresh big BTC entry. Copy and follow "
-                  "use my stops, 4h exit, leverage and fees, so only the choice of side differs. A good month on "
-                  "the leaderboard can be luck or leverage; this is how we find out."]
+    lines += [mirror_text(), "", pl.wallet_text("follow"), "", COPY_LESSON]
+    lines += ["", "Two ways of copying them, racing my own wallet: mirror = hold their average exposure now, with "
+                  "no stops; follow = go with a fresh big BTC entry, using my stops, 4h exit, leverage and fees. "
+                  "A good month on the leaderboard can be luck or leverage; this is how we find out."]
     return "\n".join(lines)

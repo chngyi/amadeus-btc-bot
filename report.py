@@ -13,7 +13,7 @@ import hyperliquid as hl
 import paper_log as pl
 import whales
 
-ENOUGH_TRADES = 50        # the copy and follow wallets get their one verdict at this many trades
+ENOUGH_TRADES = 50        # the follow wallet gets its one verdict at this many trades
 MIRROR_DAYS = 30          # the mirror wallet gets its one verdict after this long
 
 
@@ -58,7 +58,7 @@ def text(tz, days: int = 7, now: datetime | None = None) -> str:
         lines += ["", "Volatility forecasts: none checked this week."]
 
     lines += ["", "Wallets (each started at ${:,.0f}):".format(pl.wallet("amadeus")["start"])]
-    for book, name in (("amadeus", "Mine"), ("copy", "Copy"), ("follow", "Follow")):
+    for book, name in (("amadeus", "Mine"), ("follow", "Follow")):
         w = pl.wallet(book)
         done = w["done"]
         recent = done[pd.to_datetime(done["exit_utc"], format="ISO8601", utc=True) >= since] if len(done) else done

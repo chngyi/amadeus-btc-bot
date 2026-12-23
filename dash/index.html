@@ -368,7 +368,8 @@ function render() {
     let b = `<div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr))">`;
     Object.values(w.books).forEach((k) => { b += `<div class="tile"><span>${esc(k.name)}</span><b>${"$" + num(k.balance)}${k.broke ? ' <span class="muted" style="font-size:12px">broke</span>' : ""}</b>
       <em>${pct(k.balance / w.start - 1, 0)} since $${num(w.start)} · ${k.trades} ${k.won == null ? "rebalances" : `trades, ${k.won} won`}${k.btc_since != null ? ` · BTC itself ${pct(k.btc_since, 0)}` : ""}</em>${spark([[0, w.start], ...k.curve], { base: w.start })}</div>`; });
-    b += `</div><p class="note">Paper money only: no exchange is connected and nothing here is a real trade. Three wallets go all-in at ${num(w.leverage)}x on 4-hour trades; the mirror holds the top traders' average exposure. The dashed line is the starting $${num(w.start)}.</p>`;
+    b += `</div><p class="note">Paper money only: no exchange is connected and nothing here is a real trade. Her own and the follow wallet go all-in at ${num(w.leverage)}x on 4-hour trades; the mirror holds the top traders' average exposure with no stops. The dashed line is the starting $${num(w.start)}.</p>`;
+    if (w.retired) b += `<p class="note">${esc(w.retired)}</p>`;
     g += card("c12", "Paper wallets", b, "a test of copying, not a track record to follow");
   }
 
