@@ -53,7 +53,7 @@ After that, double-click `run_bot.bat` to start her.
 
 | You send | She does |
 |---|---|
-| "long or short?", "how volatile is it?" or `/signal` / `/vol` | volatility forecast, stops for either side, position size, the direction lean (honestly labelled), news |
+| "long or short?", "how volatile is it?" or `/signal` / `/vol` | volatility forecast, stops for either side, position size, the direction lean (honestly labelled), news. The first line is the **live price**; the second says which hourly close the forecast was made from and how far price has moved since. The model itself only reads finished hourly candles (that is what it was trained on), so the forecast is refreshed once an hour, but the stops and targets are measured from the live price, and a paper trade opened by `/signal` is entered at the live price too. |
 | `/stats` | shows the paper-trading record so far (including her silent hourly trades) and how her volatility forecasts compared with the real moves |
 | `/open` | lists paper trades still running |
 | `/wallet` (or "how much money do you have left?") | her paper wallet: started at $1,000, all-in at 40x, what's left. `/wallet reset` starts over |
@@ -159,7 +159,7 @@ Hyperliquid is a crypto exchange that runs on its own public blockchain, so unli
 
 ## Tests
 
-`python tests/test_changes_traders_surprise.py` runs the offline checks for the what-changed report, the top-trader scorecard, the bigger-than-forecast alert and the news-feed fallback; `tests/test_money_format.py` and `tests/test_copy_retired.py` cover how dollar amounts are written and the retired copy wallet. They use a temporary database and fake network calls, so they are safe to run next to a live bot.
+`python tests/test_changes_traders_surprise.py` runs the offline checks for the what-changed report, the top-trader scorecard, the bigger-than-forecast alert and the news-feed fallback; `tests/test_money_format.py` and `tests/test_copy_retired.py` cover how dollar amounts are written and the retired copy wallet; `tests/test_live_price.py` covers the live price in the call (it needs `model.joblib` and the cached candles from `train.py`). They use a temporary database and fake network calls, so they are safe to run next to a live bot.
 
 ## Read this before trusting her
 

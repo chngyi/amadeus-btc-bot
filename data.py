@@ -275,5 +275,15 @@ def funding_since(start: datetime) -> pd.Series:
     return funding_rates("BTCUSDT", int(start.timestamp() * 1000))
 
 
-def last_price() -> float:
-    return float(_spot_get("/api/v3/ticker/price", {"symbol": "BTCUSDT"})["price"])
+def last_price(timeout: float = 5) -> float:
+    """The price right now (last trade on Binance spot). One quick try per host, no retries:
+    a caller that wants a live quote would rather fall back to the last candle than wait."""
+    err: Exception | None = None
+    for b in ([_spot_base_ok] if _spot_base_ok else SPOT_BASES):
+        try:
+            r = _session.get(b + "/api/v3/ticker/price", params={"symbol": "BTCUSDT"}, timeout=timeout)
+            r.raise_for_status()
+            return float(r.json()["price"])
+        except (requests.RequestException, KeyError, ValueError, TypeError) as e:
+            err = e
+    raise RuntimeError(f"live price unavailable ({err})")

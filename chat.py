@@ -106,7 +106,7 @@ def _tz() -> ZoneInfo:
 # --------------------------------------------------------------------------
 
 def t_call() -> str:
-    return format_signal(compute_signal(load_model()))
+    return format_signal(compute_signal(load_model(), live=True))
 
 
 def t_flow() -> str:
@@ -192,8 +192,10 @@ def _tool(name: str, description: str, properties: dict | None = None, required:
 TOOLS = [
     _tool("get_call", "Your model's current call for the next few hours: LONG, SHORT or NO TRADE with its strength, whether the "
           "backtest found any edge, the volatility forecast (expected high-low range, regime), stop and target levels for both "
-          "sides, position sizing, and the news overlay. The only source for anything about direction or levels. Takes a few "
-          "seconds. Does not open a paper trade (only /signal and the hourly scan do)."),
+          "sides, position sizing, and the news overlay. The only source for anything about direction or levels. Its first line "
+          "is the live price (quote that as the price now); the second says which hourly close the forecast was made from and "
+          "how far price has moved since. The levels are measured from the live price. Takes a few seconds. Does not open a "
+          "paper trade (only /signal and the hourly scan do)."),
     _tool("get_flow", "Order-flow read of the move happening right now: share of market orders that were sells on futures vs spot "
           "over 15 min / 1h / 4h, whether it is futures-led or spot-led, open interest growing or shrinking, liquidations and "
           "whether it looks like a cascade, absorption, and the biggest resting orders either side. Use for 'what is happening "

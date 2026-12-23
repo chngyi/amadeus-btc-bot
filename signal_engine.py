@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from config import (BOT_NAME, DISPLAY_TZ, HORIZON_H, RISK_PCT, MODEL_PATH, NEWS_OVERLAY, SL_MULT, TP_FAR,
                     TP_NEAR)
-from data import load_bundle
+from data import last_price, load_bundle
 from features import LABELS, build_features, sigma_4h
 
 
@@ -30,7 +30,32 @@ def levels_for(price: float, sig: float) -> dict:
     return {"LONG": lv(1), "SHORT": lv(-1)}
 
 
-def compute_signal(art: dict | None = None) -> dict:
+def live_quote(sig: float) -> dict | None:
+    """The price right now, and both sides' levels measured from it. None if it can't be fetched."""
+    try:
+        price = last_price()
+    except Exception as e:
+        print(f"  [live price] unavailable: {e}")
+        return None
+    return {"price": price, "time": datetime.now(timezone.utc), "levels": levels_for(price, sig)}
+
+
+def at_live(s: dict) -> dict:
+    """The same call as a trade entered now: live price, live time, levels measured from the live price.
+    Without a live quote the call is returned unchanged (entered at the last hourly close)."""
+    lv = s.get("live")
+    if not lv:
+        return s
+    return {**s, "time": lv["time"], "price": lv["price"], "levels": lv["levels"].get(s["decision"])}
+
+
+def compute_signal(art: dict | None = None, live: bool = False) -> dict:
+    """The model's call. It always reads CLOSED hourly candles - that is what it was trained on, and a
+    half-finished candle would be an input it has never seen. `price`/`time`/`levels` are therefore the
+    last hourly close, which is up to an hour old when someone asks mid-hour.
+    live=True adds `live`: the price now and levels measured from it, for showing to a person and for a
+    paper trade opened on request. The forecast itself is not changed by it. The hourly scan leaves it
+    off: it runs 90 seconds after the close and its records are keyed to the candle."""
     art = art or load_model()
     bundle = load_bundle(days=40, live=True)
     X = build_features(bundle)
@@ -108,6 +133,7 @@ def compute_signal(art: dict | None = None) -> dict:
         "model_strength": model_strength,
         "vol": vol,
         "both_levels": both,
+        "live": live_quote(sig) if live else None,
         "sizing": sizing,
         "any_edge": any(art["stats"].get(k, {}).get("edge", False) for k in ("long", "short")),
         "news": news_info,
@@ -209,9 +235,9 @@ def _format_vol_first(s: dict, lines: list[str]) -> str:
         lines.append(f"🧭 Direction: no proven edge. Model leans {s['decision']} ({p_dir:.0%}).{track} "
                      "Treat it as a coin flip.")
 
-    b, sz = s["both_levels"], s["sizing"]
+    b, sz = _both(s), s["sizing"]
     lines.append("")
-    lines.append(f"If you trade anyway (next {HORIZON_H}h):")
+    lines.append(f"If you trade anyway ({_entry_words(s)}):")
     lines.append(f"  Long:  stop {_fmt_price(b['LONG']['sl'])}  ·  target {_fmt_price(b['LONG']['tp_near'])}-{_fmt_price(b['LONG']['tp_far'])}")
     lines.append(f"  Short: stop {_fmt_price(b['SHORT']['sl'])}  ·  target {_fmt_price(b['SHORT']['tp_near'])}-{_fmt_price(b['SHORT']['tp_far'])}")
     if sz["position_x"]:
@@ -231,13 +257,36 @@ def _format_vol_first(s: dict, lines: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _both(s: dict) -> dict:
+    """Levels for both sides: from the live price when there is one, else from the last hourly close."""
+    return (s.get("live") or {}).get("levels") or s["both_levels"]
+
+
+def _entry_words(s: dict) -> str:
+    lv = s.get("live")
+    return f"entering now at {_fmt_price(lv['price'])}, next {HORIZON_H}h" if lv else f"next {HORIZON_H}h"
+
+
+def _head(s: dict) -> list[str]:
+    """Price line. With a live quote: the price now, then which hourly close the forecast was made from,
+    how far price has moved since, and when the forecast's window ends."""
+    tz = ZoneInfo(DISPLAY_TZ)
+    t = s["time"].astimezone(tz)
+    lv = s.get("live")
+    if not lv:
+        return [f"BTC {_fmt_price(s['price'])}  ·  {t:%d %b %H:%M %Z}  ·  next {HORIZON_H}h"]
+    end = t + timedelta(hours=HORIZON_H)
+    return [f"BTC {_fmt_price(lv['price'])} now  ·  {lv['time'].astimezone(tz):%d %b %H:%M %Z}",
+            f"Forecast made at the {t:%H:%M} hourly close ({_fmt_price(s['price'])}; price has moved "
+            f"{lv['price'] / s['price'] - 1:+.2%} since) and covers the {HORIZON_H}h to {end:%H:%M}."]
+
+
 def format_signal(s: dict, header: str | None = None) -> str:
     lines = []
     if header:
         lines.append(header)
     t = s["time"].astimezone(timezone.utc)
-    tl = t.astimezone(ZoneInfo(DISPLAY_TZ))
-    lines.append(f"BTC {_fmt_price(s['price'])}  ·  {tl:%d %b %H:%M %Z}  ·  next {HORIZON_H}h")
+    lines += _head(s)
     if datetime.now(timezone.utc) - t > timedelta(hours=3):
         lines.append("⚠ Latest price data is over 3h old - treat this call as stale.")
     if s.get("vol") and not s["edge"]:
@@ -257,8 +306,10 @@ def format_signal(s: dict, header: str | None = None) -> str:
         if h.get("n"):
             lines.append(f"Signals like this were right {h['hit_rate']:.0%} of the time "
                          f"({h['n']} past cases), avg {h['avg_net_exits_pct']:+.2f}% per trade after fees.")
-        lv = s["levels"]
+        lv = _both(s)[s["decision"]]
         lines.append("")
+        if s.get("live"):
+            lines.append(f"Entering now at {_fmt_price(s['live']['price'])}:")
         lines.append(f"Take profit zone: {_fmt_price(lv['tp_near'])} - {_fmt_price(lv['tp_far'])}")
         lines.append(f"Stop loss:        {_fmt_price(lv['sl'])}")
         lines.append(f"Time stop: close after {HORIZON_H}h if neither is hit.")
@@ -285,4 +336,4 @@ def format_signal(s: dict, header: str | None = None) -> str:
 
 
 if __name__ == "__main__":
-    print(format_signal(compute_signal(), header=f"{BOT_NAME}:"))
+    print(format_signal(compute_signal(live=True), header=f"{BOT_NAME}:"))

@@ -36,7 +36,7 @@ import whales
 from config import (ALLOWED_CHAT_ID, ANTHROPIC_API_KEY, BOT_NAME, BRIEF_HOUR, DASHBOARD, DISPLAY_TZ, FEE_ROUND_TRIP, FIXED_LEVERAGE, HORIZON_H,
                     HEARTBEAT_URL, HL_PING_ALT_USD, HL_PING_USD, MIN_NOTIONAL, MODEL_PATH, REPORT_PATH, START_EQUITY, TELEGRAM_TOKEN)
 from data import btc_5m_since, funding_since
-from signal_engine import compute_signal, format_signal, levels_for, load_model
+from signal_engine import at_live, compute_signal, format_signal, levels_for, load_model
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -209,12 +209,14 @@ async def cmd_signal(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     msg = await update.effective_message.reply_text("Looking at the market...")
     try:
-        s = await asyncio.to_thread(compute_signal, model())
+        s = await asyncio.to_thread(compute_signal, model(), True)   # with the live price
     except Exception as e:
         log.exception("signal failed")
         await msg.edit_text(f"Couldn't compute a call: {e}")
         return
-    tid = pl.log_signal(s, "asked")
+    # A trade opened on request is entered NOW at the live price, like a follow trade. Entering it at
+    # the last hourly close (up to an hour ago) would be a price nobody could still get - lookahead.
+    tid = pl.log_signal(at_live(s), "asked")
     text = format_signal(s, header=f"{BOT_NAME}:")
     try:
         c = await asyncio.to_thread(hl.fresh_consensus)
