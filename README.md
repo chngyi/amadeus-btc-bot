@@ -2,7 +2,7 @@
 
 Amadeus tells you **how much BTC is likely to move in the next 4 hours**, where to put stops, and how big a position that implies. She also explains **why it moved**, reads the news, and warns you before US data releases.
 
-Why she leads with volatility and not with long/short: on your data, her 4-hour direction calls were about a coin flip (AUC 0.52), and they lost money after fees. The *size* of the next move, on the other hand, is genuinely predictable. Her volatility model explains about 50% of the variation in the next-4h range, vs 21% for "just use recent volatility", and that holds in every year tested. So that's what she's built around. She still shows the direction model's lean, labelled honestly, and paper-trades it in case a future retrain finds an edge.
+Why she leads with volatility and not with long/short: in walk-forward testing on about two years of hourly data, her 4-hour direction calls were about a coin flip (AUC 0.52), and they lost money after fees. The *size* of the next move, on the other hand, is genuinely predictable. Her volatility model explains about 50% of the variation in the next-4h range, vs 21% for "just use recent volatility", and that holds in every year tested. So that's what she's built around. She still shows the direction model's lean, labelled honestly, and paper-trades it in case a future retrain finds an edge.
 
 What she looks at for direction (and partly for volatility):
 - **BTC itself:** momentum over 1h to 3 days, position in its 24h range, distance from its 7-day average, volatility regime, volume surge, taker buy/sell imbalance
