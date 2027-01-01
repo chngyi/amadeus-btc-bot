@@ -658,6 +658,49 @@ def text(tz, now: datetime | None = None, fetch_funding=None) -> str:
     return "\n\n".join("\n".join(p) for p in parts)
 
 
+def section(now: datetime | None = None, fetch_funding=None) -> dict:
+    """The watch list as plain numbers for the dashboard. The page is PUBLIC: market readings only, nothing
+    about the host, the chat or a key. A part that fails is None and the rest still show."""
+    now = now or _now()
+    log_ = whatchanged.load_log()
+    if fetch_funding is None:
+        from data import funding_since as fetch_funding
+
+    def safe(name, fn):
+        try:
+            return fn()
+        except Exception as e:
+            log.warning("watch list section %s: %s: %s", name, type(e).__name__, e)
+            return None
+
+    def crowd():
+        c = crowding(now, log_)
+        rec = crowd_record(log_, now)
+        rec.pop("last", None)
+        return {**{k: c[k] for k in ("side", "mixed", "ready", "fresh", "days", "n")},
+                "items": [{k: i[k] for k in ("key", "name", "shown", "below", "ext", "sided")} for i in c["items"]],
+                "near": liq_near(now), "record": rec, "extreme": EXTREME, "judge": CROWD_JUDGE_N, "after_h": CROWD_AFTER_H}
+
+    def releases():
+        e = events(now)
+        return {**e, "next": [{"t": t, "titles": titles} for t, titles in e["next"]], "judge": EVENT_JUDGE_N}
+
+    def options():
+        o = options_gap(log_)
+        return None if not o else {**o, "fresh": now - o["t"] <= timedelta(hours=FRESH_H)}
+
+    def carried():
+        c = carry(log_)
+        if not c:
+            return None
+        paid = None if fetch_funding is False else safe("funding history", lambda: funding_paid(fetch_funding, now))
+        return {**c, "paid": paid, "fresh": now - c["t"] <= timedelta(hours=FRESH_H)}
+    return {"crowd": safe("crowding", crowd),
+            "flow": safe("flow", lambda: {**flow_week(now), "big_move": flow.BIG_MOVE[flow.MAIN], "days": FLOW_DAYS}),
+            "events": safe("releases", releases), "options": safe("options", options), "carry": safe("carry", carried),
+            "surprise": safe("surprises", lambda: {**after_surprise(now), "judge": SURPRISE_JUDGE_N})}
+
+
 def short(tz, now: datetime | None = None) -> str:
     """Four lines for the foot of the daily briefing. Log only, no network."""
     now = now or _now()

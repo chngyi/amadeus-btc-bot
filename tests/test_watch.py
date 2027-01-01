@@ -424,5 +424,40 @@ watch.text = broken
 sent = brief()
 check("...and a failing watch list doesn't hold the report back or resend it", sent == ["CHANGED\n\nBOARD", "REPORT"] and pl.get_kv("report_week") != "")
 
+# ====================================================================================================
+# The dashboard
+# ====================================================================================================
+import dashboard
+fresh_db()
+put_log(f_bn="rising", acc_long="rising")
+for i in range(0, 200):
+    put_forecast(H - timedelta(hours=i), actual=None if i < 4 else 1.2)
+watch._funding_cache.update(t=0.0, v=None)
+n_calls = len(calls)
+sec = watch.section(NOW, fetch_funding=funding)
+js = json.dumps(dashboard._clean(sec))
+check("the dashboard section has the six parts and is JSON-safe", set(sec) == {"crowd", "flow", "events", "options", "carry", "surprise"} and all(v is not None for v in sec.values()) and len(js) < 4000, len(js))
+cr = json.loads(js)["crowd"]
+check("crowding carries what the page draws: verdict, five placed readings, the rule's numbers", cr["side"] == "long" and len(cr["items"]) == 5
+      and set(cr["items"][0]) == {"key", "name", "shown", "below", "ext", "sided"} and cr["extreme"] == watch.EXTREME and cr["judge"] == 30 and "last" not in cr["record"])
+check("carry has what longs paid; options says whether its reading is fresh", len(calls) == n_calls + 1 and abs(sec["carry"]["paid"]["d7"] - 21 * RATE) < 1e-9 and sec["options"]["fresh"] is True and sec["carry"]["fresh"] is True)
+check("nothing but market readings goes to the public page", not any(x in js.lower() for x in ("chat", "token", "sk-ant", "amazonaws", "16.179", ".env")))
+real_events = watch.events
+watch.events = broken
+sec = watch.section(NOW, fetch_funding=False)
+check("a part that fails is left out; the rest still show; no download when told not to", sec["events"] is None and sec["crowd"] and sec["carry"]["paid"] is None and len(calls) == n_calls + 1)
+watch.events = real_events
+built = []
+real_section = watch.section
+watch.section = lambda now: built.append(now) or {"crowd": None}
+dashboard._watch.update(t=0.0, v=None)
+dashboard.watch_section(NOW), dashboard.watch_section(NOW)
+check("the page's copy is rebuilt every few minutes, not every minute", len(built) == 1)
+dashboard._watch.update(t=0.0, v=None)
+watch.section = real_section
+page = (ROOT / "dash" / "index.html").read_text(encoding="utf-8")
+check("the page draws both cards and keeps the honesty notes", "d.watch" in page and '"Crowded leverage"' in page and '"Watch list"' in page and ".rank" in page
+      and "none has been tested as a signal" in page and "it says nothing about when, or which way first" in page)
+
 print("\nALL PASS" if ok else "\nSOME FAILED")
 sys.exit(0 if ok else 1)

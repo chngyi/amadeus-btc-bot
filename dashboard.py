@@ -31,6 +31,7 @@ import market
 import news
 import paper_log as pl
 import traders
+import watch
 import whatchanged
 from config import BOT_NAME, DASH_BUCKET, DASH_REGION, DISPLAY_TZ, FIXED_LEVERAGE, HORIZON_H, ROOT, START_EQUITY
 from data import klines
@@ -49,6 +50,8 @@ DATA_MAX_AGE = 20         # seconds a browser or CloudFront may reuse data.json 
 PAGE_MAX_AGE = 300        # ...and the page itself
 
 _started = datetime.now(timezone.utc)
+WATCH_EVERY_S = 300       # the watch list's readings change once an hour: rebuilt this often, not every minute
+_watch: dict = {"t": 0.0, "v": None}
 _market: dict = {"t": 0.0, "snap": None}   # the last wide snapshot and when it was taken
 
 
@@ -207,6 +210,14 @@ def changed_section(now: datetime) -> dict:
             "items": [{"name": i["name"], "text": i["text"], "rank": i["rank"]} for i in w["items"]]}
 
 
+def watch_section(now: datetime) -> dict:
+    """The watch list (watch.py): crowded leverage, who drove the week's moves, release windows, options against
+    her forecast, carry, and what followed big surprises. Market readings only - the page is public."""
+    if time.time() - _watch["t"] >= WATCH_EVERY_S or _watch["v"] is None:
+        _watch.update(v=watch.section(now), t=time.time())
+    return _watch["v"]
+
+
 def market_section(m: dict) -> dict:
     """The wide snapshot, trimmed to what the page draws."""
     g = lambda k: m.get(k) or {}
@@ -249,6 +260,7 @@ def build(now: datetime | None = None) -> dict:
         "hlmap": _try("liquidation map", lambda: hlmap_section(now), errors),
         "changed": _try("what changed", lambda: changed_section(now), errors),
         "traders": _try("top traders", lambda: traders.section(now), errors),
+        "watch": _try("watch list", lambda: watch_section(now), errors),
         "wallets": _try("wallets", wallets_section, errors),
         "news": _try("news", news_section, errors),
         "market": _try("market", lambda: market_section(m), errors) if m else None,

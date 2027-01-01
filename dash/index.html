@@ -46,6 +46,17 @@
   ul.news { list-style:none; margin:0; padding:0; } ul.news li { padding:6px 0; border-bottom:1px solid var(--grid); }
   ul.news small { color:var(--muted); } .dots { letter-spacing:1px; color:var(--ink); margin-right:6px; }
   .warn { background:var(--warnbg); color:var(--warn); border-radius:6px; padding:6px 10px; font-size:12.5px; margin-top:8px; }
+  /* A reading placed in her own log: left = the lowest she has logged, right = the highest. The shaded ends are the
+     extremes (orange end = shorts are the crowd, blue end = longs); open interest has no side, so its ends are grey. */
+  .rrow { display:grid; grid-template-columns:minmax(118px,1fr) 1.3fr 170px; gap:10px; align-items:center; margin:8px 0; font-variant-numeric:tabular-nums; }
+  .rrow .k { color:var(--ink2); } .rrow .v { text-align:right; white-space:nowrap; }
+  @media (max-width:560px){ .rrow { grid-template-columns:1fr auto; gap:4px 10px; margin:12px 0; } .rrow .rank { grid-column:1 / -1; grid-row:2; } }
+  .flag { color:var(--warn); background:var(--warnbg); border-radius:4px; padding:0 5px; font-size:11px; margin-left:4px; }
+  .rank { position:relative; display:block; height:12px; border-radius:3px; background:var(--grid); --ext:10%; }
+  .rank::before,.rank::after { content:""; position:absolute; top:0; bottom:0; width:var(--ext); background:#c4c2b8; }
+  .rank::before { left:0; border-radius:3px 0 0 3px; } .rank::after { right:0; border-radius:0 3px 3px 0; }
+  .rank.sided::before { background:var(--short); opacity:.45; } .rank.sided::after { background:var(--long); opacity:.45; }
+  .rank i { position:absolute; top:-4px; width:4px; height:20px; margin-left:-2px; border-radius:2px; background:var(--ink); box-shadow:0 0 0 2px var(--card); }
   footer { color:var(--ink2); font-size:12.5px; padding:18px 2px 30px; }
   #tip { position:fixed; pointer-events:none; background:var(--ink); color:#fff; padding:6px 9px; border-radius:6px; font-size:12px;
          line-height:1.4; white-space:pre; opacity:0; transition:opacity .08s; z-index:10; font-variant-numeric:tabular-nums; }
@@ -318,6 +329,63 @@ function render() {
     }
     b += `<p class="note">The 20 most profitable Hyperliquid traders of the last 30 days (${s.seen} different traders have been in the list). Counted in BTC, because a short shrinks in dollars when price falls even if nobody closes anything. From her hourly log: ${num(s.hours)} hours since ${tfmt(s.start, { day: "numeric", month: "short" })}, ${(s.coverage * 100).toFixed(0)}% of the hours; gaps are left blank.</p>`;
     g += card("c12", "Top traders", b, "Hyperliquid top 20, BTC only");
+  }
+
+  // the watch list: crowded leverage as five readings placed in her own log, then the other five trackers
+  const wl = d.watch;
+  if (wl && wl.crowd) {
+    const c = wl.crowd, ex = (c.extreme * 100).toFixed(0), n = Math.max(c.n.high, c.n.low), r = c.record;
+    const names = { acc_long: "Accounts long (Binance)", top_long: "Top traders long (Binance)", funding: "Funding", basis: "Futures premium", oi: "Open interest" };
+    const verdict = !c.items.length ? ["No readings yet", "She has not logged a market snapshot yet."]
+      : !c.ready ? ["Too little log", `She ranks nothing until she has a week of hourly readings (${Math.round(c.days)} days so far).`]
+      : !c.fresh ? ["No fresh reading", "Her newest log entry is over two hours old, so there is no verdict."]
+      : c.side ? [`Crowded ${c.side}`, `Who is positioned and what leverage costs are both in the ${c.side === "long" ? "top" : "bottom"} ${ex}% of her log.`]
+      : c.mixed ? ["Mixed", "Readings sit at opposite extremes, so there is no single crowd."]
+      : ["Not crowded", `${n} of 4 sided readings at an extreme${n >= 2 ? ", but of the same kind" : ""}.`];
+    let b = `<div class="tile"><b>${esc(verdict[0])}</b><span>${esc(verdict[1])}</span></div><div style="margin-top:12px">`;
+    b += c.items.map((i) => `<div class="rrow"><span class="k">${esc(names[i.key] || i.name)}</span><span class="rank${i.sided ? " sided" : ""}" style="--ext:${ex}%" data-tip="${esc(i.name)}: ${esc(i.shown)}&#10;higher than ${(i.below * 100).toFixed(0)}% of her log"><i style="left:${(i.below * 100).toFixed(1)}%"></i></span><span class="v">${esc(i.shown)}${i.ext ? `<small class="flag">${i.ext === "high" ? "top" : "bottom"} ${ex}%</small>` : ""}</span></div>`).join("");
+    b += `</div><div class="legend" style="margin-top:10px"><span><i style="background:var(--short);opacity:.45"></i>bottom ${ex}% of her log: shorts are the crowd</span><span><i style="background:var(--long);opacity:.45"></i>top ${ex}%: longs are the crowd</span><span><i style="background:var(--ink);width:4px"></i>today</span></div>`;
+    if (c.near) b += `<p>Liquidations close by, on the ${num(c.near.n)} biggest Hyperliquid accounts: ${c.near.long || c.near.short ? `${usd(c.near.long)} of longs within 5% below price, ${usd(c.near.short)} of shorts within 5% above` : "none within 5% of price, on either side"}.</p>`;
+    b += `<p class="note">Each bar places today's reading among her hourly readings of the last ${Math.round(c.days)} days: the left end is the lowest she has logged, the right end the highest. She calls leverage crowded when a positioning reading (the first two) and a price-of-leverage reading (funding or the premium) sit at the same end: many leaning one way and paying to do it. A crowd can be forced out, which makes moves bigger; it says nothing about when, or which way first. Open interest is the amount of leverage and has no side.</p>`;
+    b += `<p class="note">${r.done ? `Record: ${r.n} crowded spell${r.n === 1 ? "" : "s"} logged, ${r.done} with ${c.after_h}h passed. The next ${c.after_h}h ranged a median ${r.range.toFixed(1)}% (any ${c.after_h}h in her log: ${r.usual.toFixed(1)}%) and price went against the crowd in ${r.against} of ${r.done}.` : `Record: ${r.n} crowded spell${r.n === 1 ? "" : "s"} logged so far.`} She judges the idea once, at ${c.judge} spells.</p>`;
+    g += card("c6", "Crowded leverage", b, "where today sits in her own log");
+
+    const of = (k, m_) => `${k} of ${m_}`, few = (k, need) => k < need ? `Too few to judge: ${k} of the ${need} she decides at.` : `That is the ${need} she said she would judge at.`;
+    const head = (t, s) => `<p style="margin:12px 0 0"><b>${t}</b>${s ? ` <span class="muted">· ${s}</span>` : ""}</p>`;
+    let w = "";
+    const f = wl.flow;
+    if (f) {
+      const dr = f.driver || {}, lv = f.lev || {};
+      w += head("Who drove the moves", `last ${f.days} days`);
+      w += !f.hours ? `<p class="muted">Her hourly flow log has no rows yet.</p>`
+        : `<p>${num(f.hours)} hour${f.hours === 1 ? "" : "s"} logged, ${f.big} with a move of ${(f.big_move * 100).toFixed(1)}% or more (${f.up} up, ${f.big - f.up} down).${f.big ? ` Of those: futures-led ${dr.futures || 0}, spot-led ${dr.spot || 0}, both together ${dr.both || 0}, opposite ways ${dr.opposed || 0}, neither pressing ${dr.balanced || 0}. Leveraged positions were opened in ${lv.opened || 0} and closed in ${lv.closed || 0}; ${f.forced} had the marks of a liquidation cascade or squeeze.` : ""}</p>`;
+    }
+    const e = wl.events;
+    if (e) {
+      w += head("Scheduled US releases", "high-impact only");
+      w += e.next.length ? `<table>${e.next.map((x) => `<tr><td>${esc(x.titles)}</td><td class="n">${dhm(x.t)}</td></tr>`).join("")}</table>` : `<p class="muted">Nothing more on this week's calendar.</p>`;
+      w += `<p>${e.scored ? `${e.n} release time${e.n === 1 ? "" : "s"} logged, ${e.scored} scored: the 4-hour window holding one ended at a median ${e.ratio.toFixed(1)}x her forecast and above her band in ${of(e.above, e.scored)}${e.other_ratio != null ? ` (windows with no release: ${e.other_ratio.toFixed(1)}x, above the band ${(e.other_above * 100).toFixed(0)}%)` : ""}.` : `${e.n} release time${e.n === 1 ? "" : "s"} logged, none scored yet.`} <span class="muted">${e.scored ? few(e.scored, e.judge) : `Judged once, at ${e.judge}.`}</span></p>`;
+    }
+    const o = wl.options;
+    if (o) {
+      w += head("Options against her forecast", "the size of the move, not its direction") + `<div class="tiles" style="margin-top:6px">`;
+      if (o.fresh) w += tile(o.implied.toFixed(1) + "%", "range options imply per 4h", `hers: ${o.mine.toFixed(1)}% · options at ${o.gap.toFixed(1)}x`);
+      if (o.n) w += tile(o.mine_err.toFixed(2), "her typical miss, in points", `options: ${o.opt_err.toFixed(2)} · ${num(o.n)} forecasts`) + tile((o.closer * 100).toFixed(0) + "%", "of the time hers was closer", `options priced too much ${(o.opt_over * 100).toFixed(0)}% of the time`);
+      w += `</div>`;
+    }
+    const ca = wl.carry;
+    if (ca) {
+      const rank = (x) => x.below != null ? `higher than ${(x.below * 100).toFixed(0)}% of her log` : "";
+      w += head("Carry", "paid for holding, not for guessing") + `<div class="tiles" style="margin-top:6px">`;
+      if (ca.fresh && ca.funding) w += tile(pct(ca.funding.v), "funding now, a year", rank(ca.funding));
+      if (ca.paid) w += tile(pct(ca.paid.d7, 2), "Binance longs paid, 7 days", `${pct(ca.paid.d30, 2)} over ${Math.round(ca.paid.days30)} days`);
+      if (ca.fresh && ca.basis) w += tile(pct(ca.basis.v), "futures premium, a year", rank(ca.basis));
+      w += `</div>`;
+    }
+    const s = wl.surprise;
+    if (s) w += head("After a bigger-than-forecast move") + `<p>${s.n4 ? `${s.n} logged, ${s.n4} scored. The next 4 hours ended above her band again in ${of(s.above, s.n4)} (1 in 10 expected) and price kept going the same way in ${of(s.cont4, s.n4)}${s.n24 ? `, ${of(s.cont24, s.n24)} after a day` : ""}. <span class="muted">${few(s.n4, s.judge)}</span>` : `${s.n} logged, none scored yet.`}</p>`;
+    w += `<p class="note">Things she tracks because the mechanism behind them is real. All of it is description: none has been tested as a signal, and the ideas about what comes next are each judged once, at a number of cases fixed before the first result.</p>`;
+    g += card("c6", "Watch list", w, "tracked, not traded");
   }
 
   // positioning
