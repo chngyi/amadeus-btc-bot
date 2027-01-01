@@ -108,6 +108,25 @@ def oi_read(w: dict) -> str | None:
     return head + f" (more than usual): leveraged positions are being CLOSED - {who}."
 
 
+def codes(w: dict, l: dict | None) -> dict:
+    """The read of driver(), oi_read() and forced() as short codes, for the hourly flow log (watch.py).
+    Same cut-offs, same order of tests: keep the three in step with this."""
+    f, s = _side(w, "perp"), _side(w, "spot")
+    word = lambda x: "sell" if x < 0 else "buy"
+    drv = (f"both-{word(f)}" if f and f == s else "opposed" if f and s == -f else f"futures-{word(f)}" if f
+           else f"spot-{word(s)}" if s else "balanced")
+    oi = w["oi"]
+    lev = None if oi is None else "normal" if abs(oi) < OI_MOVE[w["minutes"]] else "opened" if oi > 0 else "closed"
+    how = None
+    if l and l["venues"]:
+        down = w["chg"] < 0
+        total = l["total"]["long" if down or w["chg"] == 0 else "short"]
+        moved = abs(w["chg"]) >= BIG_MOVE[w["minutes"]]
+        how = (("cascade" if down else "squeeze") if moved and oi is not None and oi <= -OI_MOVE[w["minutes"]] and total >= WHALE_LIQ_USD
+               else "liqs" if total >= WHALE_LIQ_USD else "choice")
+    return {"driver": drv, "lev": lev, "forced": how}
+
+
 def forced(w: dict, l: dict | None) -> list[str]:
     """l: liqs.collect() - confirmed BTC liquidations per exchange over the last hour, or None."""
     out = []

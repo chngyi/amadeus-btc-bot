@@ -36,6 +36,7 @@ import news
 import paper_log as pl
 import report
 import traders
+import watch
 import whales
 import whatchanged
 from config import (ANTHROPIC_API_KEY, BOT_NAME, CHAT_DAILY_TOKENS, CHAT_EFFORT, CHAT_MODEL, DISPLAY_TZ, FIXED_LEVERAGE,
@@ -153,6 +154,10 @@ def t_changes() -> str:
     return whatchanged.text(_tz())
 
 
+def t_watch() -> str:
+    return watch.text(_tz())
+
+
 def t_whales() -> str:
     return whales.status_text(pl.get_kv("whales", "on") == "on", _tz())
 
@@ -222,6 +227,15 @@ TOOLS = [
     _tool("get_what_changed", "What changed since this time yesterday in positioning, funding, options, the top traders' "
           "position and your own forecast, ranked by how unusual each change is against your hourly log, plus liquidations "
           "over the last 24h against the day before. Use for 'what's new', 'what changed', 'anything different today'."),
+    _tool("get_watchlist", "Your watch list: six things you track because the mechanism behind them is real. (1) crowded "
+          "leverage - funding, who is long, the futures premium and open interest ranked against your own log, and whether a "
+          "positioning reading and a price-of-leverage reading sit at the same extreme; (2) who drove the moves of the last 7 days, from the flow read you save every "
+          "hour - futures-led or spot-led, positions opened or closed, forced or not; (3) the next high-impact US releases and "
+          "how past release windows turned out against your forecast; (4) the range options imply next to your own forecast, "
+          "both scored on what happened; (5) carry - funding and the dated-future premium, and what longs actually paid; "
+          "(6) what followed each bigger-than-forecast move. Use for 'is leverage crowded', 'what are you watching', 'what "
+          "signals do you track', 'what is carry paying', 'what's on the calendar'. Three of these carry an untested idea "
+          "with a fixed number of cases it is judged at: report the count and say it is too few until then."),
     _tool("get_whales", "Whale watch: recent big market buying/selling bursts on Binance, BTC liquidations in the last hour, "
           "large order walls being tracked on seven exchanges, order-book depth and liquidity clusters, and how often reported "
           "walls were hit versus pulled."),
@@ -234,7 +248,7 @@ TOOLS = [
     _tool("get_alert_settings", "What you ping about by yourself, what you deliberately don't, and which switches are on or off."),
 ]
 RUN = {"get_call": t_call, "get_flow": t_flow, "get_market": t_market, "explain_move": t_why, "get_news": t_news,
-       "get_wallets": t_wallets, "get_top_traders": t_traders, "get_what_changed": t_changes, "get_whales": t_whales, "get_liquidation_map": t_liqmap,
+       "get_wallets": t_wallets, "get_top_traders": t_traders, "get_what_changed": t_changes, "get_watchlist": t_watch, "get_whales": t_whales, "get_liquidation_map": t_liqmap,
        "get_report_card": t_report, "get_backtest": t_backtest, "get_alert_settings": t_alerts}
 
 

@@ -32,6 +32,7 @@ import paper_log as pl
 import report
 import requests
 import traders
+import watch
 import whatchanged
 
 import whales
@@ -59,6 +60,8 @@ MARKET_PATTERN = re.compile(r"\b(market (snapshot|overview|update|brief\w*)|snap
                             r"|options?|implied vol\w*|skew|max pain|(key|price) levels|support|resistance|coinbase premium"
                             r"|stablecoins?|dominance)\b", re.I)
 CHANGES_PATTERN = re.compile(r"\b(what(?:'s| has| is)? (changed|new|different)|since yesterday|overnight)\b", re.I)
+WATCH_PATTERN = re.compile(r"\b(watch ?list|crowd(ed|ing)?|carry|calendar|scheduled (events?|releases?|data)"
+                           r"|what (are|do) you (watching|tracking|watch|track))\b", re.I)
 REPORT_PATTERN = re.compile(r"\b(report card|weekly (report|summary|review)|how (did|have) you (do|done))\b", re.I)
 HL_PATTERN = re.compile(r"\b(hyperliquid|hl|top (traders?|wallets?|20)|smart money|copy ?(trad\w*|wallet))\b", re.I)
 WALLET_PATTERN = re.compile(r"\b(wallet|balance|money (left|do you have)|how much (money|cash|have you))\b", re.I)
@@ -187,6 +190,8 @@ HELP = (f"I'm {BOT_NAME}. I tell you how much BTC is likely to move in the next 
         "/whales - whale watch (Binance buying/selling bursts + liquidations, order walls on 7 exchanges); "
         "/whales on|off\n"
         "/changes - what changed since yesterday in positioning, funding, options and the top traders, most unusual first\n"
+        "/watch - my watch list: is leverage crowded, who drove this week's moves, US releases and how they went, "
+        "options vs my forecast, carry, and what followed big surprises\n"
         "/hl - the Hyperliquid top 20 traders: what they hold, and the two wallets that copy them; /hl on|off\n"
         "/heatmap - a picture of where the 1,000 biggest Hyperliquid accounts' BTC positions get liquidated\n"
         "/flow (or \"will it keep falling?\", \"who's selling?\") - the move happening now: is it futures or spot, "
@@ -273,7 +278,7 @@ def _news_scorer_status(now: datetime) -> str:
 JOB_LABELS = {"hourly_scan": "Hourly scan", "resolve_job": "Trade/forecast checker", "news_job": "News reader",
               "whale_job": "Whale watch", "hl_job": "Hyperliquid watch", "hl_refresh_job": "Hyperliquid leaderboard", "liqmap_job": "Liquidation map",
               "market_job": "Market snapshot log", "brief_job": "Daily briefing / weekly report",
-              "surprise_job": "Bigger-than-forecast check"}
+              "surprise_job": "Bigger-than-forecast check", "watch_job": "Watch list log"}
 if HEARTBEAT_URL:
     JOB_LABELS["heartbeat_job"] = "Heartbeat"
 if DASHBOARD:
@@ -380,6 +385,10 @@ def alerts_text() -> str:
              f"⚡ Bigger move than I forecast - when BTC has already ranged past the top of my 80% band for a forecast that is "
              f"still running (about 1 forecast in 10 ends that way). At most one every {SURPRISE_COOLDOWN_H}h. It marks an "
              f"unusual stretch, not a direction. With Claude available a short why follows it. [{onoff(alerts)}]",
+             f"🧨 Crowded leverage - when who is positioned (Binance accounts long, or top traders long) and what leverage costs "
+             f"(funding, or the futures premium) both sit in the top, or both in the bottom, {watch.EXTREME:.0%} of my log. Once per "
+             f"spell, at most one a side every {watch.CROWD_COOLDOWN_H}h. It says positions could be forced out, not when or "
+             f"which way: /watch has the rest. [{onoff(alerts)}]",
              "⚠ If my hourly scan keeps failing. [always on]", ""]
     try:
         art = model()
@@ -551,6 +560,8 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await cmd_flow(update, ctx)
     elif WHALE_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
         await cmd_whales(update, ctx)
+    elif WATCH_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
+        await cmd_watch(update, ctx)
     elif CHANGES_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
         await cmd_changes(update, ctx)
     elif REPORT_PATTERN.search(text) and not re.search(r"\b(why|long or short|should i)\b", text, re.I):
@@ -890,6 +901,42 @@ async def market_job(ctx: ContextTypes.DEFAULT_TYPE):
             log.warning("market snapshot failed: %s", e)
 
 
+async def watch_job(ctx: ContextTypes.DEFAULT_TYPE):
+    """Hourly, two minutes after the market snapshot: the watch list's logs (watch.py). Saves the flow read, keeps the
+    release calendar and times each release, and checks for a new crowded-leverage spell - the only part that can ping,
+    and it logs the spell even with /alerts off. Each part runs on its own, so one source failing doesn't cost the rest."""
+    errs = []
+
+    async def part(name, fn, *args):
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except Exception as e:
+            errs.append(f"{name}: {type(e).__name__}: {e}"[:120])
+    await part("flow", watch.log_flow)
+    await part("calendar", watch.sync_events)
+    await part("releases", watch.resolve_events, btc_5m_since)
+    c = await part("crowding", watch.crowd_check)
+    if c and pl.get_kv("alerts", "on") == "on":
+        try:
+            await _send(ctx, watch.crowd_ping_text(c, BOT_NAME))
+        except Exception as e:
+            errs.append(f"ping: {type(e).__name__}: {e}"[:120])
+    if not errs:
+        _job_ok("watch_job")
+    elif _job_failed("watch_job", RuntimeError("; ".join(errs))) == 1:
+        log.warning("watch list log: %s", "; ".join(errs))
+
+
+async def cmd_watch(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await guard(update):
+        return
+    try:
+        await update.effective_message.reply_text((await asyncio.to_thread(watch.text, ZoneInfo(DISPLAY_TZ)))[:4096])
+    except Exception as e:
+        log.exception("watch list failed")
+        await update.effective_message.reply_text(f"Couldn't put the watch list together: {e}")
+
+
 async def cmd_flow(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await guard(update):
         return
@@ -945,7 +992,8 @@ async def _brief_note(tz, local: datetime, changed: str, board: str) -> str | No
         def build() -> str:
             parts = [("WHAT CHANGED SINCE YESTERDAY", changed), ("MARKET SNAPSHOT", board)]
             for name, fn in (("YOUR MODEL'S CALL RIGHT NOW", chat.t_call), ("HEADLINES", chat.t_news),
-                             ("TOP TRADERS ON HYPERLIQUID", lambda: traders.scorecard_text(tz))):
+                             ("TOP TRADERS ON HYPERLIQUID", lambda: traders.scorecard_text(tz)),
+                             ("YOUR WATCH LIST", lambda: watch.text(tz, fetch_funding=False))):
                 try:   # a reading that fails is left out; the note is written from the rest
                     parts.append((name, fn()))
                 except Exception as e:
@@ -982,12 +1030,26 @@ async def brief_job(ctx: ContextTypes.DEFAULT_TYPE):
             if note:
                 await _send(ctx, f"🗒 {BOT_NAME}: what matters today · {local:%a %d %b}\n\n{note}\n\n"
                                  "(Written by Claude from the numbers that follow. Description, not a signal.)")
-            for part in ([changed + "\n\n" + board] if len(changed) + len(board) + 2 <= 4000 else [changed, board]):
+            parts = [changed + "\n\n" + board] if len(changed) + len(board) + 2 <= 4000 else [changed, board]
+            try:   # four lines from the watch list at the foot; the briefing doesn't depend on them
+                foot = await asyncio.to_thread(watch.short, tz)
+            except Exception as e:
+                log.warning("briefing: no watch list lines: %s", e)
+                foot = ""
+            if foot and len(parts[-1]) + len(foot) + 2 <= 4000:
+                parts[-1] += "\n\n" + foot
+            elif foot:
+                parts.append(foot)
+            for part in parts:
                 await _send(ctx, part)
             pl.set_kv("brief_day", f"{local:%Y-%m-%d}")
         week = f"{local:%G-W%V}"   # ISO week, starts Monday
         if (local.weekday(), local.hour) >= (0, BRIEF_HOUR) and pl.get_kv("report_week") != week:
             await _send(ctx, await asyncio.to_thread(report.text, tz))
+            try:   # the watch list in full goes with the weekly report; a failure here doesn't resend the report
+                await _send(ctx, await asyncio.to_thread(watch.text, tz))
+            except Exception:
+                log.exception("weekly watch list failed")
             pl.set_kv("report_week", week)
         _job_ok("brief_job")
     except Exception as e:
@@ -1167,6 +1229,7 @@ async def on_startup(app: Application):
     app.job_queue.run_repeating(liqmap_job, interval=60, first=(nxt_min - now).total_seconds() + 45)
     # Market snapshot: logged 3 min after each hour; the briefing check waits 2 min so the liquidation feed has data.
     app.job_queue.run_repeating(market_job, interval=3600, first=(nxt - now).total_seconds() + 90)
+    app.job_queue.run_repeating(watch_job, interval=3600, first=(nxt - now).total_seconds() + 210)   # after the snapshot row exists
     app.job_queue.run_repeating(brief_job, interval=600, first=120)
     if HEARTBEAT_URL:
         app.job_queue.run_repeating(heartbeat_job, interval=60, first=5)
@@ -1213,6 +1276,7 @@ def main():
     app.add_handler(CommandHandler(["market", "snapshot", "brief"], cmd_market))
     app.add_handler(CommandHandler("report", cmd_report))
     app.add_handler(CommandHandler(["changes", "changed"], cmd_changes))
+    app.add_handler(CommandHandler(["watch", "watchlist", "signals"], cmd_watch))
     app.add_handler(CommandHandler("retrain", cmd_retrain))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     log.info("%s running. Ctrl+C to stop.", BOT_NAME)

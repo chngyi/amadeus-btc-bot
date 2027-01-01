@@ -208,7 +208,9 @@ check("the briefing leads with what changed, then the snapshot, in one message w
       and sent[0].index("What changed") < sent[0].index("Daily briefing"), [x[:40] for x in sent])
 pl.set_kv("brief_day", ""); bot.market.text = MagicMock(return_value="📊 Daily briefing\n" + "y" * 3900); ctx.bot.send_message.reset_mock(); asyncio.run(bot.brief_job(ctx))
 sent = [c.kwargs["text"] for c in ctx.bot.send_message.call_args_list if "report" != c.kwargs["text"]]
-check("too long for one message: two are sent, nothing is cut", len(sent) == 2 and sent[0].startswith("🔁") and sent[1].startswith("📊") and all(len(x) <= 4000 for x in sent), [len(x) for x in sent])
+# since 2027-01-01 the watch list's few lines follow, in a message of their own when the snapshot has no room left
+check("too long for one message: each part is sent whole, nothing is cut", sent[0].startswith("🔁") and sent[1].startswith("📊") and len(sent[1]) > 3900
+      and all(x.startswith("👁 Watch list") for x in sent[2:]) and len(sent) <= 3 and all(len(x) <= 4000 for x in sent), [len(x) for x in sent])
 
 bot.hl.top = lambda: [{"addr": "a"}]; bot.hl.state["polled"] = now; bot.hl.status_text = lambda on, tz: "top 20 list"; bot.hl.liq_line = lambda: "BTC liquidation prices: ..."
 u = update(); asyncio.run(bot.cmd_hl(u, ctx))
