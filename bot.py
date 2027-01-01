@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from telegram import Update
+from telegram.error import BadRequest, NetworkError, RetryAfter
 from telegram.ext import (Application, CommandHandler, ContextTypes, MessageHandler,
                           filters)
 
@@ -575,9 +576,41 @@ VOL_PING_COOLDOWN_H = 3
 SURPRISE_COOLDOWN_H = HORIZON_H   # one "bigger than forecast" ping per forecast window
 
 
+SEND_WAITS = (2, 6)     # seconds to wait before the 2nd and the 3rd try of a message I send on my own
+SEND_FLOOD_MAX = 30     # the longest I wait when Telegram itself says "slow down"
+
+
+async def _deliver(send, what: str = "ping"):
+    """Run one Telegram send and, if the connection to Telegram fails, try again (3 tries in all).
+    Before 2027-01-01 a ping was sent once: in nine days eight were lost to a dropped connection, a
+    timeout or a 'Bad Gateway' from Telegram, each of them gone within a few seconds.
+    Retried: NetworkError (that includes TimedOut) and RetryAfter (flood control: wait as told, capped).
+    Not retried: BadRequest - Telegram refused the message itself, so sending it again can't help - and
+    anything that isn't a network fault. After the last try the error is raised as before.
+    A timeout can mean the message did arrive and only the answer was lost, so a retry can on rare
+    occasions deliver a ping twice; a double ping is the cheaper mistake."""
+    tries = len(SEND_WAITS) + 1
+    for i in range(tries):
+        try:
+            return await send()
+        except BadRequest:
+            raise
+        except (NetworkError, RetryAfter) as e:
+            if i == tries - 1:
+                log.error("%s not sent after %d tries: %s: %s", what, tries, type(e).__name__, e)
+                raise
+            wait = SEND_WAITS[i]
+            if isinstance(e, RetryAfter):
+                ra = e.retry_after
+                wait = min((ra.total_seconds() if isinstance(ra, timedelta) else float(ra)) + 1, SEND_FLOOD_MAX)
+            log.warning("%s not sent (%s: %s) - try %d of %d in %gs", what, type(e).__name__, e, i + 2, tries, wait)
+        await asyncio.sleep(wait)
+
+
 async def _send(ctx, text: str):
-    await ctx.bot.send_message(chat_id=int(ALLOWED_CHAT_ID), text=text[:4000],
-                               disable_web_page_preview=True)
+    """Every message I send on my own (pings, briefings, warnings) goes through here."""
+    await _deliver(lambda: ctx.bot.send_message(chat_id=int(ALLOWED_CHAT_ID), text=text[:4000],
+                                                disable_web_page_preview=True))
 
 
 def _vol_ping(s: dict, now: datetime) -> str | None:
@@ -1045,8 +1078,7 @@ async def news_job(ctx: ContextTypes.DEFAULT_TYPE):
         text += "\n\nAsk me \"long or short?\" for an updated call."
         if it.get("link"):
             text += f"\n{it['link']}"
-        await ctx.bot.send_message(chat_id=int(ALLOWED_CHAT_ID), text=text,
-                                   disable_web_page_preview=True)
+        await _send(ctx, text)
 
 
 async def on_startup(app: Application):
@@ -1081,10 +1113,9 @@ async def on_startup(app: Application):
         note = f"Model loaded (trained {model()['trained_at'][:10]})."
     except Exception as e:
         note = f"⚠ {e}"
-    await app.bot.send_message(chat_id=int(ALLOWED_CHAT_ID),
-                               text=f"{BOT_NAME} is online. {note}\nAlerts: {pl.get_kv('alerts', 'on').upper()} · "
-                                    f"Breaking news: {pl.get_kv('breaking', 'on').upper()}. "
-                                    f"Next scan at {nxt:%H:%M} UTC.")
+    hello = (f"{BOT_NAME} is online. {note}\nAlerts: {pl.get_kv('alerts', 'on').upper()} · "
+             f"Breaking news: {pl.get_kv('breaking', 'on').upper()}. Next scan at {nxt:%H:%M} UTC.")
+    await _deliver(lambda: app.bot.send_message(chat_id=int(ALLOWED_CHAT_ID), text=hello), "online message")
 
 
 async def on_shutdown(app: Application):

@@ -129,6 +129,22 @@ Connect as in step 4, `cd amadeus-btc-bot`, then:
 
 To bring her history back to the PC one day, stop her and copy `paper_log.db` the other way with `scp`.
 
+## Replacing the Claude API key
+
+The key has an expiry date (see the **Expires** column on the API keys page of the Claude Console). When it runs out she keeps forecasting, paper-trading and pinging, but she answers with keyword replies instead of a conversation and rates headlines by keywords; `/status` shows the failure. To replace it:
+
+1. Create a new key in the Claude Console and copy it.
+2. On the PC, open `.env` in the project folder and replace the value after `ANTHROPIC_API_KEY=`. Save.
+3. Send that one line to the server. In PowerShell, from the project folder (`<address>` is the server's address):
+
+   ```powershell
+   Get-Content .env | Where-Object { $_ -like 'ANTHROPIC_API_KEY=*' } | ssh -i $HOME\.ssh\amadeus-key ubuntu@<address> "python3 amadeus-btc-bot/deploy/set_env.py"
+   ```
+
+   It answers with the setting's name, its length and its last four characters (compare those with the Console), never the key itself. Nothing else in the server's `.env` is touched.
+4. Restart her: `ssh -i $HOME\.ssh\amadeus-key ubuntu@<address> "sudo systemctl restart amadeus"`, then send her any question and check `/status`.
+5. Delete the old key in the Console once the new one works.
+
 ## Publishing the dashboard (optional)
 
 The dashboard in `dash/` can be a public website without opening the server to the internet:

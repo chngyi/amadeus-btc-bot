@@ -159,7 +159,7 @@ Hyperliquid is a crypto exchange that runs on its own public blockchain, so unli
 
 ## Tests
 
-`python tests/test_changes_traders_surprise.py` runs the offline checks for the what-changed report, the top-trader scorecard, the bigger-than-forecast alert and the news-feed fallback; `tests/test_money_format.py` and `tests/test_copy_retired.py` cover how dollar amounts are written and the retired copy wallet; `tests/test_live_price.py` covers the live price in the call (it needs `model.joblib` and the cached candles from `train.py`). They use a temporary database and fake network calls, so they are safe to run next to a live bot.
+`python tests/test_changes_traders_surprise.py` runs the offline checks for the what-changed report, the top-trader scorecard, the bigger-than-forecast alert and the news-feed fallback; `tests/test_money_format.py` and `tests/test_copy_retired.py` cover how dollar amounts are written and the retired copy wallet; `tests/test_live_price.py` covers the live price in the call (it needs `model.joblib` and the cached candles from `train.py`); `tests/test_send_retry.py` covers the retry on her own Telegram messages (three tries when the connection to Telegram fails, so a ping is not lost to a blip); `tests/test_set_env.py` covers `deploy/set_env.py`, which replaces the Claude API key on the server without showing it (see `deploy/README.md`). They use a temporary database and fake network calls, so they are safe to run next to a live bot.
 
 ## Read this before trusting her
 
