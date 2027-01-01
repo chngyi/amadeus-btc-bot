@@ -26,6 +26,7 @@ import hyperliquid as hl
 import liqmap
 import liqs
 import market
+import narrate
 import news
 import paper_log as pl
 import report
@@ -374,10 +375,11 @@ def alerts_text() -> str:
              f"Context, not a signal: copying them is being tested by two paper wallets. "
              f"[{onoff(pl.get_kv('hl', 'on') == 'on')}]",
              f"📊 Daily market briefing - /market once a day, the first time I'm running after {BRIEF_HOUR:02d}:00, "
-             f"and my report card once a week. Description, not a signal. [{onoff(pl.get_kv('brief', 'on') == 'on')}]",
+             f"and my report card once a week. With Claude available it opens with a short note on what matters today. "
+             f"Description, not a signal. [{onoff(pl.get_kv('brief', 'on') == 'on')}]",
              f"⚡ Bigger move than I forecast - when BTC has already ranged past the top of my 80% band for a forecast that is "
              f"still running (about 1 forecast in 10 ends that way). At most one every {SURPRISE_COOLDOWN_H}h. It marks an "
-             f"unusual stretch, not a direction. [{onoff(alerts)}]",
+             f"unusual stretch, not a direction. With Claude available a short why follows it. [{onoff(alerts)}]",
              "⚠ If my hourly scan keeps failing. [always on]", ""]
     try:
         art = model()
@@ -927,6 +929,38 @@ async def cmd_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text(f"Couldn't write the report: {e}")
 
 
+async def _brief_note(tz, local: datetime, changed: str, board: str) -> str | None:
+    """Claude's note for the top of today's briefing, or None (no key, /chat off, budget spent, API trouble).
+    The outcome is kept in kv `brief_note` for the day, so a briefing that has to be sent again after a
+    failed send neither pays for the note twice nor writes a different one."""
+    day = f"{local:%Y-%m-%d}"
+    try:
+        saved = json.loads(pl.get_kv("brief_note") or "{}")
+    except ValueError:
+        saved = {}
+    if saved.get("day") == day:
+        return saved.get("text") or None
+    text = None
+    if not chat.why_off():
+        def build() -> str:
+            parts = [("WHAT CHANGED SINCE YESTERDAY", changed), ("MARKET SNAPSHOT", board)]
+            for name, fn in (("YOUR MODEL'S CALL RIGHT NOW", chat.t_call), ("HEADLINES", chat.t_news),
+                             ("TOP TRADERS ON HYPERLIQUID", lambda: traders.scorecard_text(tz))):
+                try:   # a reading that fails is left out; the note is written from the rest
+                    parts.append((name, fn()))
+                except Exception as e:
+                    log.warning("briefing note: %s unavailable: %s", name.lower(), e)
+            return narrate.briefing_note(parts)
+        try:
+            text = await asyncio.to_thread(build)
+        except narrate.Unavailable as e:
+            log.info("briefing note skipped: %s", e)
+        except Exception:
+            log.exception("briefing note failed")
+    pl.set_kv("brief_note", json.dumps({"day": day, "text": text}))
+    return text
+
+
 async def brief_job(ctx: ContextTypes.DEFAULT_TYPE):
     """Every 10 min: sends the daily briefing the first time she's running at or after BRIEF_HOUR
     (so a morning she slept through still gets one when she wakes), and the report card the first
@@ -943,6 +977,11 @@ async def brief_job(ctx: ContextTypes.DEFAULT_TYPE):
             # What changed leads; where things stand follows. One message if it fits, otherwise two.
             changed = await asyncio.to_thread(whatchanged.text, tz)
             board = market.text(snap, tz, title="Daily briefing")
+            # With Claude available a short note on what matters today goes first; the numbers follow unchanged.
+            note = await _brief_note(tz, local, changed, board)
+            if note:
+                await _send(ctx, f"🗒 {BOT_NAME}: what matters today · {local:%a %d %b}\n\n{note}\n\n"
+                                 "(Written by Claude from the numbers that follow. Description, not a signal.)")
             for part in ([changed + "\n\n" + board] if len(changed) + len(board) + 2 <= 4000 else [changed, board]):
                 await _send(ctx, part)
             pl.set_kv("brief_day", f"{local:%Y-%m-%d}")
@@ -999,7 +1038,33 @@ async def surprise_job(ctx: ContextTypes.DEFAULT_TYPE):
     pl.set_kv("surprise_t", now.isoformat())
     pl.log_surprise(s, now)
     if pl.get_kv("alerts", "on") == "on":
-        await _send(ctx, _surprise_text(s))
+        alert = _surprise_text(s)
+        await _send(ctx, alert)          # the alert goes out first: the why takes Claude half a minute
+        await _surprise_why(ctx, s, alert, now)
+
+
+async def _surprise_why(ctx, s: dict, alert: str, now: datetime) -> None:
+    """Follow a bigger-than-forecast alert with Claude's read of why, when Claude is available.
+    Whatever goes wrong here, the alert has been sent and the job is fine: it only logs."""
+    if chat.why_off(now):
+        return
+
+    def build() -> str:
+        evidence = chat.t_why(narrate.why_hours(s["mins"]))     # what /why gathers, for the stretch since the forecast
+        try:
+            flow_now = flow.text(flow.collect(), ZoneInfo(DISPLAY_TZ))
+        except Exception as e:
+            log.warning("surprise why: no flow read: %s", e)
+            flow_now = None
+        return narrate.surprise_why(alert, evidence, flow_now, now)
+    try:
+        text = await asyncio.to_thread(build)
+        await _send(ctx, f"🔎 {BOT_NAME}: why, as far as I can tell\n\n{text}\n\n"
+                         "(Written by Claude from the evidence /why gathers. It explains the move so far, not what comes next.)")
+    except narrate.Unavailable as e:
+        log.info("surprise why skipped: %s", e)
+    except Exception:
+        log.exception("surprise why failed")
 
 
 async def dash_job(ctx: ContextTypes.DEFAULT_TYPE):

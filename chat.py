@@ -255,6 +255,7 @@ def run_tool(name: str, args: dict) -> tuple[str, bool]:
 # --------------------------------------------------------------------------
 
 _lock = threading.Lock()                       # one question at a time: memory and budget are shared
+_usage_lock = threading.Lock()                 # the budget is also spent by narrate.py, from other threads
 _history: deque = deque(maxlen=2 * MEMORY_TURNS)
 _last: dict = {"t": None}
 
@@ -271,6 +272,13 @@ def _usage(now: datetime) -> dict:
     except ValueError:
         u = {}
     return u if u.get("day") == day else {"day": day, "tokens": 0, "msgs": 0}
+
+
+def add_usage(tokens: int, now: datetime, msgs: int = 0) -> None:
+    """Add to today's count. The conversation counts a message; the notes in narrate.py count tokens only."""
+    with _usage_lock:
+        u = _usage(now)
+        pl.set_kv("chat_usage", json.dumps({"day": u["day"], "tokens": u["tokens"] + tokens, "msgs": u["msgs"] + msgs}))
 
 
 def why_off(now: datetime | None = None) -> str | None:
@@ -351,8 +359,7 @@ def answer(text: str, now: datetime | None = None) -> dict:
             raise ChatUnavailable("my own readings took too long") from e
         finally:
             if tokens:   # count what was spent even when the answer failed
-                u = _usage(now)
-                pl.set_kv("chat_usage", json.dumps({"day": u["day"], "tokens": u["tokens"] + tokens, "msgs": u["msgs"] + 1}))
+                add_usage(tokens, now, msgs=1)
         _history.extend([ask, {"role": "assistant", "content": reply}])
         _last["t"] = now
     log.info("chat: %d tokens, tools %s", tokens, used or "none")
